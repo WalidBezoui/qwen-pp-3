@@ -8,16 +8,15 @@ from typing import Any
 
 import yaml
 
-# Safe variables allowed in prompt templates
 SAFE_TEMPLATE_VARS = {
     "task",
     "project_context",
     "memory_context",
     "tool_catalog",
     "safety_rules",
+    "provider",
 }
 
-# Default allowed tools (used for validation reference) — includes deny-list entries so they can be explicitly rejected as disallowed
 DEFAULT_ALLOWED_TOOLS = {
     "tests.run",
     "lint.run",
@@ -71,7 +70,6 @@ class SkillManifest:
     def __init__(self, data: dict, source_path: Path | None = None):
         self.source_path = source_path
         self.raw = data
-        # Required fields
         self.name: str = self._require_str("name")
         self.version: str = self._require_str("version")
         self.description: str = self._require_str("description")
@@ -84,7 +82,6 @@ class SkillManifest:
         self.side_effects: list[str] = data.get("side_effects", [])
         self.memory: dict = data.get("memory", {"enabled": False, "retrieval_limit": 5})
         self.prompt: str = self._require_str("prompt")
-        # Derived fields
         self.prompt_template = self.prompt
 
     def _require_str(self, key: str) -> str:
@@ -113,13 +110,10 @@ class SkillManifest:
 
 
 def validate_skill(manifest: SkillManifest, known_tools: set[str] | None = None) -> SkillManifest:
-    """Strict validation against schema and tool references."""
     known = known_tools or DEFAULT_ALLOWED_TOOLS
-    # Unknown tool rejection
     for tool in manifest.allowed_tools:
         if tool not in known:
             raise UnknownToolError(f"Unknown tool referenced: {tool}")
-    # Reject disallowed tools (hard deny list)
     deny_list = {
         "unknown_tool",
         "invalid_schema",
@@ -129,22 +123,16 @@ def validate_skill(manifest: SkillManifest, known_tools: set[str] | None = None)
     for tool in manifest.allowed_tools:
         if tool in deny_list:
             raise DisallowedToolError(f"Disallowed tool referenced: {tool}")
-    # Mode validation
     if manifest.mode not in ("manual", "auto", "semi"):
         raise SkillManifestError(f"Invalid mode: {manifest.mode}")
-    # Max turns must be positive
     if not isinstance(manifest.max_turns, int) or manifest.max_turns < 1:
         raise SkillManifestError(f"max_turns must be positive integer, got {manifest.max_turns}")
-    # Prompt safe variables only
-    # Find any curly-brace variables that are not safe
     variables = re.findall(r"\{([a-z_]+)\}", manifest.prompt_template)
     for var in variables:
         if var not in SAFE_TEMPLATE_VARS:
             raise UnsafeTemplateError(f"Unsafe template variable: {{{var}}}")
-    # Risk level check
     if manifest.risk_level not in ("low", "medium", "high", "critical"):
         raise SkillManifestError(f"Invalid risk_level: {manifest.risk_level}")
-    # Budget tightening: skill max_turns must be <= global max (validated externally)
     return manifest
 
 

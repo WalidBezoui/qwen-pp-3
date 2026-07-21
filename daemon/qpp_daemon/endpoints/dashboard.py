@@ -1,4 +1,4 @@
-"""Dashboard endpoints for Qwen-PP v1.7 — Phase 8."""
+"""Dashboard endpoints for QPP v1.8 — multi-brain."""
 from __future__ import annotations
 
 import sqlite3
@@ -28,31 +28,74 @@ def get_db_path() -> Path:
 
 def list_runs(limit: int = 50) -> list[dict]:
     db_path = get_db_path()
+    if not db_path.exists():
+        return []
     conn = sqlite3.connect(str(db_path))
-    rows = conn.execute(
-        "SELECT run_id, state, protocol_version, created_at, updated_at FROM runs ORDER BY updated_at DESC LIMIT ?",
-        (limit,),
-    ).fetchall()
+    try:
+        rows = conn.execute(
+            "SELECT run_id, state, protocol_version, provider, bound_provider, created_at, updated_at FROM runs ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = conn.execute(
+            "SELECT run_id, state, protocol_version, created_at, updated_at FROM runs ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        conn.close()
+        return [
+            {
+                "run_id": r[0],
+                "state": r[1],
+                "protocol_version": r[2],
+                "provider": "qwen",
+                "bound_provider": None,
+                "created_at": r[3],
+                "updated_at": r[4],
+            }
+            for r in rows
+        ]
     conn.close()
-    return [
-        {
+    result = []
+    for r in rows:
+        result.append({
             "run_id": r[0],
             "state": r[1],
             "protocol_version": r[2],
-            "created_at": r[3],
-            "updated_at": r[4],
-        }
-        for r in rows
-    ]
+            "provider": r[3] or "qwen",
+            "bound_provider": r[4],
+            "created_at": r[5],
+            "updated_at": r[6],
+        })
+    return result
 
 
 def get_run_detail(run_id: str) -> dict | None:
     db_path = get_db_path()
+    if not db_path.exists():
+        return None
     conn = sqlite3.connect(str(db_path))
-    row = conn.execute(
-        "SELECT run_id, state, protocol_version, created_at, updated_at FROM runs WHERE run_id = ?",
-        (run_id,),
-    ).fetchone()
+    try:
+        row = conn.execute(
+            "SELECT run_id, state, protocol_version, provider, bound_provider, bound_tab_id, task_summary, created_at, updated_at FROM runs WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        row = conn.execute(
+            "SELECT run_id, state, protocol_version, created_at, updated_at FROM runs WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()
+        conn.close()
+        if row is None:
+            return None
+        return {
+            "run_id": row[0],
+            "state": row[1],
+            "protocol_version": row[2],
+            "provider": "qwen",
+            "bound_provider": None,
+            "created_at": row[3],
+            "updated_at": row[4],
+        }
     conn.close()
     if row is None:
         return None
@@ -60,18 +103,43 @@ def get_run_detail(run_id: str) -> dict | None:
         "run_id": row[0],
         "state": row[1],
         "protocol_version": row[2],
-        "created_at": row[3],
-        "updated_at": row[4],
+        "provider": row[3] or "qwen",
+        "bound_provider": row[4],
+        "bound_tab_id": row[5],
+        "task_summary": row[6],
+        "created_at": row[7],
+        "updated_at": row[8],
     }
 
 
 def get_run_timeline(run_id: str) -> list[dict]:
     db_path = get_db_path()
+    if not db_path.exists():
+        return []
     conn = sqlite3.connect(str(db_path))
-    rows = conn.execute(
-        "SELECT event_type, run_id, turn_id, tool_call_id, payload_json, nonce, timestamp FROM event_store WHERE run_id = ? ORDER BY timestamp ASC",
-        (run_id,),
-    ).fetchall()
+    try:
+        rows = conn.execute(
+            "SELECT event_type, run_id, turn_id, tool_call_id, payload_json, nonce, timestamp, provider FROM event_store WHERE run_id = ? ORDER BY timestamp ASC",
+            (run_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = conn.execute(
+            "SELECT event_type, run_id, turn_id, tool_call_id, payload_json, nonce, timestamp FROM event_store WHERE run_id = ? ORDER BY timestamp ASC",
+            (run_id,),
+        ).fetchall()
+        conn.close()
+        return [
+            {
+                "event_type": r[0],
+                "run_id": r[1],
+                "turn_id": r[2],
+                "tool_call_id": r[3],
+                "payload_json": r[4],
+                "nonce": r[5],
+                "timestamp": r[6],
+            }
+            for r in rows
+        ]
     conn.close()
     return [
         {
@@ -82,6 +150,7 @@ def get_run_timeline(run_id: str) -> list[dict]:
             "payload_json": r[4],
             "nonce": r[5],
             "timestamp": r[6],
+            "provider": r[7] if len(r) > 7 else None,
         }
         for r in rows
     ]
@@ -100,6 +169,8 @@ def replay_run(run_id: str) -> dict:
 
 def get_approvals_pending() -> list[dict]:
     db_path = get_db_path()
+    if not db_path.exists():
+        return []
     conn = sqlite3.connect(str(db_path))
     rows = conn.execute(
         "SELECT id, run_id, turn_id, tool_call_id, action_name, status, requested_at FROM approvals WHERE status = 'pending' ORDER BY requested_at DESC"
@@ -161,7 +232,7 @@ def memory_export_json() -> list[dict]:
 
 
 def get_skills_list() -> list[dict]:
-    from qpp_daemon.skills.manifest import load_builtin_skills, get_skill_by_name
+    from qpp_daemon.skills.manifest import load_builtin_skills
     skills = load_builtin_skills()
     return [{"name": s.name, "version": s.version, "description": s.description, "risk_level": s.risk_level, "allowed_tools": s.allowed_tools} for s in skills]
 
@@ -179,12 +250,14 @@ def get_settings() -> dict:
         "sandbox_network_disabled": config.sandbox.network_disabled,
         "approval_default_idle_timeout": config.approval.default_idle_timeout_seconds,
         "redaction_placeholder": config.firewall.redaction_placeholder,
+        "brain_default": config.brain.default,
+        "brain_supported": config.brain.supported,
+        "brain_auto_detect": config.brain.auto_detect,
+        "protocol_version": config.system.protocol_version,
     }
 
 
 def update_settings(updates: dict) -> dict:
-    # For v1.7, updates are applied by writing to a temp config file or overriding via environment
-    # For simplicity, we document which settings can be changed
     allowed = {
         "auto_send": bool,
         "local_fallback_enabled": bool,
@@ -193,6 +266,8 @@ def update_settings(updates: dict) -> dict:
         "memory_retrieval_limit": int,
         "sandbox_network_disabled": bool,
         "approval_default_idle_timeout": int,
+        "brain_default": str,
+        "brain_auto_detect": bool,
     }
     result = {}
     for k, v in updates.items():
@@ -207,9 +282,7 @@ def update_settings(updates: dict) -> dict:
 
 
 def get_doctor_check() -> dict:
-    import shutil, subprocess
-    import sys
-    import platform
+    import shutil, subprocess, sys
     results = {
         "python_version": sys.version,
         "node_version": None,
@@ -233,15 +306,13 @@ def get_doctor_check() -> dict:
         results["pnpm_version"] = pnpm_result.stdout.strip() if pnpm_result.returncode == 0 else None
     except Exception:
         pass
-    # Sandbox image check
     try:
         image_result = subprocess.run(["docker", "images", "-q", "qwen-pp-sandbox:latest"], capture_output=True, text=True, timeout=5)
         results["sandbox_image_exists"] = bool(image_result.stdout.strip()) if image_result.returncode == 0 else False
     except Exception:
         pass
-    # Extension connection: minimal check — look for extension package.json
+    from pathlib import Path
     results["extension_connected"] = Path("apps/extension/package.json").exists()
-    # Daemon auth: check daemon.json exists and has token
     daemon_json = DEFAULT_STORAGE_DIR / "runtime" / "daemon.json"
     if daemon_json.exists():
         import json
@@ -250,16 +321,13 @@ def get_doctor_check() -> dict:
             results["daemon_auth_valid"] = bool(data.get("token"))
         except Exception:
             pass
-    # Database migrations
     db_path = get_db_path()
     results["database_migrations_ok"] = db_path.exists()
-    # Workspace git status
     try:
         git_result = subprocess.run(["git", "status", "--short"], capture_output=True, text=True, timeout=5, cwd=".")
         results["workspace_git_status"] = git_result.stdout.strip() or "clean"
     except Exception:
         results["workspace_git_status"] = "unknown"
-    # Config validity
     try:
         load_config()
     except Exception:
@@ -271,17 +339,15 @@ def export_run_redacted(run_id: str) -> dict:
     timeline = get_run_timeline(run_id)
     detail = get_run_detail(run_id)
     artifacts = []
-    # Load artifact references from timeline events (simplified)
     for event in timeline:
         payload = event.get("payload_json") or "{}"
         artifacts.append({"event": event["event_type"], "payload_redacted": True})
-    # Redacted by default
     export_data = {
         "run_id": run_id,
         "detail": detail,
         "timeline_redacted": timeline,
         "artifacts_redacted": artifacts,
-        "summary_md": f"# Run {run_id}\n\nStatus: {detail.get('state') if detail else 'unknown'}\nRedacted by default.\n",
+        "summary_md": f"# Run {run_id}\n\nStatus: {detail.get('state') if detail else 'unknown'}\nRedacted by default.\nProvider: {detail.get('provider') if detail else 'unknown'}\n",
         "redacted_by_default": True,
         "explicit_full_export_warning": "Full export includes unredacted content. Use with caution.",
     }
@@ -302,7 +368,7 @@ def export_run_full(run_id: str, consent_granted: bool = False) -> dict:
         "detail": detail,
         "timeline_full": timeline,
         "artifacts_full": artifacts,
-        "summary_md": f"# Run {run_id}\n\nStatus: {detail.get('state') if detail else 'unknown'}\nFull unredacted export — handle with care.\n",
+        "summary_md": f"# Run {run_id}\n\nStatus: {detail.get('state') if detail else 'unknown'}\nFull unredacted export — handle with care.\nProvider: {detail.get('provider') if detail else 'unknown'}\n",
         "redacted_by_default": False,
         "explicit_consent_granted": consent_granted,
         "warning": "This is a full unredacted export. Do not share without reviewing secrets.",
@@ -310,7 +376,6 @@ def export_run_full(run_id: str, consent_granted: bool = False) -> dict:
 
 
 def export_debug_bundle(run_id: str) -> dict:
-    # Redacted debug bundle
     doctor = get_doctor_check()
     timeline = get_run_timeline(run_id)
     detail = get_run_detail(run_id)

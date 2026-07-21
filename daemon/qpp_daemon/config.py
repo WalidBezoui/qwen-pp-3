@@ -10,12 +10,27 @@ from pydantic import BaseModel, Field, field_validator, ValidationError
 
 
 class SystemConfig(BaseModel):
-    protocol_version: str = Field(default="1.7")
+    protocol_version: str = Field(default="1.8")
     run_mode: str = Field(default="manual")
     auto_send: bool = Field(default=False)
     auto_send_min_delay: float = Field(default=5.0, ge=0)
     auto_send_max_delay: float = Field(default=60.0, ge=0)
     max_active_runs: int = Field(default=1, ge=1)
+
+
+class BrainProviderConfig(BaseModel):
+    default: str = Field(default="qwen")
+    supported: list[str] = Field(default_factory=lambda: ["qwen", "deepseek"])
+    auto_detect: bool = Field(default=True)
+    verify_tos: bool = Field(default=True)
+
+    @field_validator("default")
+    @classmethod
+    def validate_default(cls, v: str) -> str:
+        v = (v or "qwen").lower().strip()
+        if v not in ("qwen", "deepseek"):
+            return "qwen"
+        return v
 
 
 class AuthConfig(BaseModel):
@@ -107,6 +122,7 @@ class Config(BaseModel):
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    brain: BrainProviderConfig = Field(default_factory=BrainProviderConfig)
 
     model_config = {"extra": "forbid"}
 
@@ -121,13 +137,7 @@ class Config(BaseModel):
         data: dict[str, Any] = {}
         for key, value in os.environ.items():
             if key.startswith("QPP_"):
-                # Convert QPP_DAEMON_HOST -> daemon.host
-                parts = key[4:].lower().split("_")
-                # Simple mapping: only support top-level overrides for now
-                # More complex nesting would require a parser; here we keep basic
                 data[key[4:]] = value
-        # For simplicity, load from file first, then overlay env if needed
-        # Actual env parsing for nested objects is complex; we'll rely on yaml for structure
         return cls(**data)
 
 
@@ -137,20 +147,14 @@ def load_config(config_path: str | None = None) -> Config:
         p = Path(config_path)
         if p.exists():
             paths.append(p)
-    # Default paths
     default_home = Path.home() / ".qwen-pp" / "config.yaml"
     if default_home.exists():
         paths.insert(0, default_home)
-    # Project-level config
     project_config = Path("configs/default.yaml")
     if project_config.exists():
         paths.append(project_config)
-    # If no file exists, use default model
     if not paths:
         return Config()
-    # Merge: first file wins for structure, but we take the last existing file as primary
-    # Actually let's take the first existing file as base (user config overrides project)
-    # For simplicity: use the first path that exists
     for p in paths:
         try:
             return Config.from_yaml(p)
@@ -171,11 +175,11 @@ MemoryConfig.model_rebuild()
 SkillsConfig.model_rebuild()
 LoggingConfig.model_rebuild()
 DaemonConfig.model_rebuild()
+BrainProviderConfig.model_rebuild()
 Config.model_rebuild()
 
 
 class ConfigError(Exception):
-    """Typed config error with stable code."""
     code = "ConfigError"
     user_message = "Configuration error. Check your config file or environment variables."
     recovery_hint = "Verify ~/.qwen-pp/config.yaml and QPP_ environment variables."

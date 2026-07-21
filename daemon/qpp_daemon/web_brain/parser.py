@@ -27,7 +27,14 @@ class SchemaError(Exception):
     recovery_hint = "Verify tool parameters. If uncertain, request clarification."
 
 
-PROTOCOL_VERSION = "1.7"
+PROTOCOL_VERSION = "1.8"
+
+RE_THINK_INNER = re.compile(r"<think>(?:(?!<think>)[\s\S])*?</think>", re.DOTALL | re.IGNORECASE)
+RE_THOUGHT_INNER = re.compile(r"<thought>(?:(?!<thought>)[\s\S])*?</thought>", re.DOTALL | re.IGNORECASE)
+RE_THINK_ALT_INNER = re.compile(r"◁think▷(?:(?!◁think▷)[\s\S])*?◁/think▷", re.DOTALL | re.IGNORECASE)
+RE_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+RE_THOUGHT = re.compile(r"<thought>.*?</thought>", re.DOTALL | re.IGNORECASE)
+RE_THINK_ALT = re.compile(r"◁think▷.*?◁/think▷", re.DOTALL | re.IGNORECASE)
 
 
 def generate_nonce() -> str:
@@ -35,19 +42,39 @@ def generate_nonce() -> str:
     return secrets.token_urlsafe(16)
 
 
-def build_preamble(run_id: str, nonce: str, task: str, protocol_version: str = PROTOCOL_VERSION) -> str:
+def clean_thinking_tags(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
+    prev = None
+    cur = text
+    for _ in range(20):
+        if prev == cur:
+            break
+        prev = cur
+        cur = RE_THINK_INNER.sub("", cur)
+        cur = RE_THOUGHT_INNER.sub("", cur)
+        cur = RE_THINK_ALT_INNER.sub("", cur)
+        cur = RE_THINK.sub("", cur)
+        cur = RE_THOUGHT.sub("", cur)
+        cur = RE_THINK_ALT.sub("", cur)
+        if cur == prev:
+            break
+    return cur
+
+
+def build_preamble(run_id: str, nonce: str, task: str, protocol_version: str = PROTOCOL_VERSION, provider: str = "qwen") -> str:
+    prov = (provider or "qwen").strip().lower()
     return (
-        f"[Qwen-PP Protocol v{protocol_version}]\n"
+        f"[QPP Protocol v{protocol_version}]\n"
         f"Run ID: {run_id}\n"
         f"Nonce: {nonce}\n"
+        f"Provider: {prov}\n"
         f"Task: {task}\n"
         f"---\n"
     )
 
 
 class ParserStrategies:
-    """Multiple parser strategies for tool-call extraction."""
-
     @staticmethod
     def clean_unicode_whitespace(text: str) -> str:
         if not isinstance(text, str):
@@ -76,12 +103,24 @@ class ParserStrategies:
         return text
 
     @staticmethod
+    def clean_thinking_tags(text: str) -> str:
+        return clean_thinking_tags(text)
+
+    @staticmethod
+    def strip_provider_wrapper(text: str) -> str:
+        text = ParserStrategies.clean_unicode_whitespace(text)
+        text = ParserStrategies.strip_ab_comparison(text)
+        text = ParserStrategies.clean_thinking_tags(text)
+        return text
+
+    @staticmethod
     def clean_line_numbers(text: str) -> str:
         text = ParserStrategies.strip_ab_comparison(text)
+        text = ParserStrategies.clean_thinking_tags(text)
         lines = text.splitlines()
         cleaned = []
         for line in lines:
-            subbed = re.sub(r'^\s*\d+\s*(?=[{"}\]a-zA-Z_`0-9-]+)', '', line)
+            subbed = re.sub(r'^\s*\d+\s*(?=[{"}\\\]a-zA-Z_`0-9-]+)', '', line)
             subbed = re.sub(r'^\s*\d+\s*$', '', subbed)
             subbed = re.sub(r'^(?:json|javascript|python|bash|qpp)\s*$', '', subbed, flags=re.IGNORECASE)
             if subbed.strip():
@@ -101,11 +140,10 @@ class ParserStrategies:
         for i, char in enumerate(text):
             if char == '"' and not escape:
                 in_string = not in_string
-            elif char == '\\' and not escape:
+            elif char == '\\\\' and not escape:
                 escape = True
                 continue
             escape = False
-
             if not in_string:
                 if char == '{':
                     if brace_count == 0:
@@ -158,7 +196,7 @@ class ParserStrategies:
                 if isinstance(data, dict) and ("tool" in data or "nonce" in data):
                     return data
             except json.JSONDecodeError:
-                repaired = re.sub(r"([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)", r"\1\"\2\"\3", snippet)
+                repaired = re.sub(r"([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)", r'\1"\2"\3', snippet)
                 repaired = re.sub(r",\s*}", "}", repaired)
                 try:
                     data = json.loads(repaired)
@@ -169,8 +207,9 @@ class ParserStrategies:
         return None
 
     @classmethod
-    def parse(cls, text: str, expected_nonce: Optional[str] = None) -> dict[str, Any]:
+    def parse(cls, text: str, expected_nonce: Optional[str] = None, provider_id: Optional[str] = None) -> dict[str, Any]:
         text = cls.strip_ab_comparison(text)
+        text = cls.clean_thinking_tags(text)
         result = cls.strict_nonce_tagged_json(text)
         if result is not None:
             if expected_nonce and result.get("nonce") != expected_nonce:
