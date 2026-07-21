@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qpp-daemon"
-version = "1.0.0"
-description = "Qwen-PP local daemon"
+version = "1.8.0"
+description = "QPP local daemon — Qwen-PP + DeepSeek multi-brain"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115,<1",

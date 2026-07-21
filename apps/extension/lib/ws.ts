@@ -38,9 +38,14 @@ function scheduleReconnect() {
 }
 
 export function heartbeatInterval() {
-  chrome.storage.local.get(["runId", "sessionNonce"]).then((data) => {
+  chrome.storage.local.get(["runId", "sessionNonce", "provider", "boundProvider"]).then((data: any) => {
     if (data.runId) {
-      ws?.send(JSON.stringify({ type: "heartbeat", runId: data.runId }));
+      ws?.send(JSON.stringify({
+        type: "heartbeat",
+        runId: data.runId,
+        run_id: data.runId,
+        provider: data.provider || data.boundProvider || "qwen",
+      }));
     }
   });
 }

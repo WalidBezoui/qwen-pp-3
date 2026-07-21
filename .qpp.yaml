@@ -1,5 +1,10 @@
-# Qwen-PP Project Config v1.7
+# QPP Project Config v1.8 — Multi-Brain (Qwen + DeepSeek)
 workspace: "."
+brain:
+  default: qwen
+  supported: [qwen, deepseek]
+  auto_detect: true
+  verify_tos: true
 commands:
   tests.run: "python -m pytest daemon/tests/test_patch_engine.py -v"
   lint.run: "python -m ruff check daemon/"
@@ -10,3 +15,4 @@ sandbox:
 local_fallback:
   enabled: false
   require_approval: true
+

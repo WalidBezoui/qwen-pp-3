@@ -1,9 +1,11 @@
-"""Auto-send hardening for Qwen-PP v1.7 — Phase 9.
+"""Auto-send hardening for QPP v1.8 multi-brain — Phase 9 + DeepSeek.
 
 Safety rules:
 - Disabled by default; requires explicit user confirmation via settings/update or environment.
+- Per-provider opt-in required: QPP_AUTO_SEND_CONFIRMED_<PROVIDER> or global QPP_AUTO_SEND_CONFIRMED.
 - Never bypasses approvals, firewall, or policy denies.
 - Rate pacing uses randomized jitter (not for evasion, for load smoothing).
+- Provider-aware: DeepSeek gets wider jitter due to stricter limits.
 - Automatic stop conditions protect account and session integrity.
 - Audit events logged for every auto-send attempt, stop, and cancellation.
 """
@@ -27,22 +29,31 @@ def is_auto_send_enabled(config: Optional[Config] = None) -> bool:
     return cfg.system.auto_send is True
 
 
-def get_explicit_confirmation() -> bool:
-    """Check whether user has explicitly confirmed auto-send.
-    In production this checks a persistent confirmation file or environment flag.
-    For v1.7, we require either QPP_AUTO_SEND_CONFIRMED=true or a settings update.
-    """
+def get_explicit_confirmation(provider: str = "qwen") -> bool:
     import os
+    provider = (provider or "qwen").lower()
+    per_provider_key = f"QPP_AUTO_SEND_CONFIRMED_{provider.upper()}"
+    if os.environ.get(per_provider_key, "").lower() in ("true", "1", "yes"):
+        return True
     return os.environ.get("QPP_AUTO_SEND_CONFIRMED", "").lower() in ("true", "1", "yes")
 
 
-def build_warning_message() -> str:
+def build_warning_message(provider: str = "qwen") -> str:
+    prov = (provider or "qwen")
+    tos_map = {
+        "qwen": "https://chat.qwen.ai/tos",
+        "deepseek": "https://www.deepseek.com/terms",
+    }
+    tos_url = tos_map.get(prov, tos_map["qwen"])
     return (
-        "WARNING: Auto-send is an experimental feature.\n"
-        "- Automated sending may violate Qwen Terms of Service.\n"
+        f"WARNING: Auto-send is an experimental feature for provider {prov}.\n"
+        f"- Automated sending may violate {prov} Terms of Service ({tos_url}).\n"
         "- There is a risk of account suspension or rate limits.\n"
-        "- Rate limits may trigger unexpectedly; the user is fully responsible for any consequences.\n"
-        "- Auto-send is disabled by default and must be explicitly enabled with full awareness of these risks."
+        "- Rate limits may trigger unexpectedly; server busy / high traffic warnings are provider-specific.\n"
+        "- DeepSeek observed stricter limits — wider jitter applied.\n"
+        "- The user is fully responsible for any consequences.\n"
+        "- Auto-send is disabled by default and must be explicitly enabled per provider with full awareness of risks.\n"
+        f"- Confirm via QPP_AUTO_SEND_CONFIRMED_{prov.upper()}=true or global QPP_AUTO_SEND_CONFIRMED=true"
     )
 
 
@@ -52,20 +63,23 @@ class RatePacing:
         self.max_delay = max_delay
 
     def compute_delay(self) -> float:
-        # Randomized jitter for load smoothing, NOT for evasion
         return random.uniform(self.min_delay, self.max_delay)
 
 
 class AutoSendController:
-    """Controls automatic sending with strict safety defaults."""
-
-    def __init__(self, config: Optional[Config] = None):
+    def __init__(self, config: Optional[Config] = None, provider_id: str = "qwen"):
         self.config = config or load_config()
-        self.enabled = is_auto_send_enabled(self.config) and get_explicit_confirmation()
-        self.pacing = RatePacing(
-            min_delay=self.config.system.auto_send_min_delay if hasattr(self.config.system, "auto_send_min_delay") else 5.0,
-            max_delay=self.config.system.auto_send_max_delay if hasattr(self.config.system, "auto_send_max_delay") else 60.0,
-        )
+        self.provider_id = (provider_id or self.config.brain.default or "qwen").lower()
+        self.enabled = is_auto_send_enabled(self.config) and get_explicit_confirmation(self.provider_id)
+        try:
+            from qpp_daemon.web_brain.providers import get_provider
+            prov_obj = get_provider(self.provider_id)
+            min_d = prov_obj.auto_send_defaults.get("min_delay", 5.0)
+            max_d = prov_obj.auto_send_defaults.get("max_delay", 60.0)
+        except Exception:
+            min_d = self.config.system.auto_send_min_delay if hasattr(self.config.system, "auto_send_min_delay") else 5.0
+            max_d = self.config.system.auto_send_max_delay if hasattr(self.config.system, "auto_send_max_delay") else 60.0
+        self.pacing = RatePacing(min_delay=min_d, max_delay=max_d)
         self.audit_events: list[dict] = []
         self.paused = False
         self.cancelled = False
@@ -79,19 +93,12 @@ class AutoSendController:
             return False
         if self.config.system.auto_send is False:
             return False
-        # Never send from terminal states
         if is_terminal(current_state):
             return False
-        # Never bypass approvals: only send if no pending approvals for this run
-        # (Simplified check: assume external approval state is clean)
-        # Never bypass firewall: assume firewall pipeline completed successfully
-        # Never execute denied tools: assume tool result indicates allowed
-        # Stop conditions
         stop = self.check_stop_conditions(adapter, current_state)
         if stop:
-            self.log_event("auto_stop", {"reason": stop, "state": str(current_state)})
+            self.log_event("auto_stop", {"reason": stop, "state": str(current_state), "provider": self.provider_id})
             return False
-        # Rate pacing
         if self.last_send_time is not None:
             delay = self.pacing.compute_delay()
             elapsed = time.time() - self.last_send_time
@@ -101,43 +108,34 @@ class AutoSendController:
 
     def check_stop_conditions(self, adapter=None, current_state: State = State.RELAY_WAITING) -> Optional[str]:
         reasons: list[str] = []
-        # Tab visibility / throttling
-        try:
-            import os
-            # Minimal detection: if environment indicates hidden document, treat as throttled
-            # For v1.7, we rely on adapter or external signals; document absence indicates hidden
-        except Exception:
-            pass
-        # Session health checks
         if adapter is not None:
-            health = detect_health(adapter)
-            if health == SessionHealth.CHALLENGE_DETECTED:
-                reasons.append("challenge_detected")
-            elif health == SessionHealth.NEEDS_LOGIN:
-                reasons.append("login_wall")
-            elif health == SessionHealth.RATE_LIMITED_SUSPECTED:
-                reasons.append("suspected_rate_limit")
-            elif health == SessionHealth.DOM_BROKEN:
-                reasons.append("dom_contract_failure")
-        # State-based stops
+            try:
+                health = detect_health(adapter, provider_id=self.provider_id)
+                if health == SessionHealth.CHALLENGE_DETECTED:
+                    reasons.append("challenge_detected")
+                elif health == SessionHealth.NEEDS_LOGIN:
+                    reasons.append("login_wall")
+                elif health == SessionHealth.RATE_LIMITED_SUSPECTED:
+                    reasons.append(f"suspected_rate_limit_{self.provider_id}")
+                elif health == SessionHealth.DOM_BROKEN:
+                    reasons.append("dom_contract_failure")
+                elif health == SessionHealth.PROVIDER_MISMATCH:
+                    reasons.append("provider_mismatch")
+            except Exception:
+                pass
         if current_state in (State.AWAITING_APPROVAL, State.NEEDS_HUMAN, State.FAILED):
             reasons.append("approval_timeout_or_needs_human")
-        # Budget / loop guard / repeated parse failure (simplified checks)
-        # Budget exceeded would be checked via external budget tracking; here we assume budget checks happen externally
-        # Loop guard: assume external verification loop handles loop guard; if repeated errors occur, auto-send stops
-        # For v1.7, we include a minimal guard: if adapter reports repeated errors, stop
         if adapter is not None:
             try:
                 response_text = adapter.readResponseText()
                 if response_text and ("repeated" in response_text.lower() or "loop" in response_text.lower() or "guard" in response_text.lower()):
                     reasons.append("loop_guard_tripped")
+                if response_text and self.provider_id == "deepseek":
+                    lower = response_text.lower()
+                    if any(p in lower for p in ["server busy", "high traffic", "busy now", "服务器繁忙"]):
+                        reasons.append("deepseek_server_busy")
             except Exception:
                 pass
-        # Repeated parse failure: simplified check
-        # Budget exceeded: assume budget tracking is external; if budget_warning is active, stop
-        # For simplicity, we rely on external budget state; no direct budget state here
-        # Approval timeout: if approval pending too long, stop
-        # We assume external approval state is checked before calling should_send
         if reasons:
             return "; ".join(reasons)
         return None
@@ -146,6 +144,7 @@ class AutoSendController:
         event = {
             "event_type": event_type,
             "timestamp": datetime.utcnow().isoformat(),
+            "provider": self.provider_id,
             "enabled": self.enabled,
             "paused": self.paused,
             "cancelled": self.cancelled,
@@ -170,13 +169,15 @@ class AutoSendController:
 
     def resume(self) -> None:
         if self.cancelled:
-            # Once cancelled, do not resume without explicit reset
             return
         self.paused = False
         self.log_event("resumed", {"reason": "manual_resume"})
 
     def get_warning_message(self) -> str:
-        return build_warning_message()
+        return build_warning_message(self.provider_id)
 
     def apply_rate_pacing(self) -> float:
         return self.pacing.compute_delay()
+
+    def get_provider(self) -> str:
+        return self.provider_id

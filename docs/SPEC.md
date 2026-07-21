@@ -1,53 +1,59 @@
-# Qwen-PP v1.7 Specification
+# QPP v1.8 Specification — Multi-Brain (Qwen + DeepSeek)
 
 ## Product
-Name: Qwen-PP (personal, local-first coding agent assistant)
+Name: QPP (Qwen-PP + DeepSeek, personal, local-first coding agent assistant, v1.8)
 Target user: single personal user on one machine
 Deployment: local daemon + browser extension + local dashboard
 Cloud services: none
 Telemetry: none
 Enterprise features: none in v1
 
-## Primary Brain
-- Qwen web free tier at https://chat.qwen.ai
-- No direct daemon-to-Qwen API calls
+## Primary Brains (v1.8)
+- Qwen web free tier at https://chat.qwen.ai (default, backward compat)
+- DeepSeek web free tier at https://chat.deepseek.com and https://www.chat.deepseek.com
+- No direct daemon-to-brain API calls (no Qwen API, no DeepSeek API)
 - All interaction through browser extension (dumb relay) or manual relay
+- Provider registry: `web_brain/providers/` daemon + `lib/providers/` + `lib/dom-adapter/` extension — adding third brain ≤3 files per side
+- Provider auto-detection via URL origin, explicit override when auto_detect false, provider field in protocol v1.8 (additive, optional)
 
 ## Fallback Brain
-None in v1
+None in v1 / v1.8 (multi-brain is not fallback, it's registry)
 
 ## Default Mode
-Human-in-the-loop. Auto-send disabled by default.
+Human-in-the-loop. Auto-send disabled by default. Per-provider explicit opt-in required for auto-send (QPP_AUTO_SEND_CONFIRMED_QWEN or QPP_AUTO_SEND_CONFIRMED_DEEPSEEK or global).
 
-## Core Loop
-1. User clicks Start Run in sidebar.
-2. Daemon creates run_id and session_nonce.
-3. Daemon builds prompt (protocol_version, run_id, nonce, task, skill, memory, tools, safety rules).
+## Core Loop (v1.8 provider-aware)
+1. User opens Qwen or DeepSeek web, clicks Start Run in sidebar (provider badge shows detected).
+2. Daemon creates run_id, session_nonce, provider (from origin or override), stores in runs table provider column.
+3. Daemon builds prompt (protocol_version 1.8, run_id, nonce, provider, task, skill, memory, tools, provider quirks — json instruction, think handling, ack instruction, safety rules).
 4. Prompt passes outbound firewall (secret redaction).
-5. User previews and confirms send.
-6. Extension injects prompt or manual relay shows packet.
-7. Qwen web responds.
-8. Extension observes completion or user pastes response.
-9. Daemon parses response.
-10. If valid tool call: validate schema, validate nonce, check policy, request approval if required, execute in sandbox or guarded local fallback, format tool_result, loop.
-11. If no tool call: final answer, complete run.
-12. Failure / budget / approval denied / rate limit / dangerous uncertainty -> NEEDS_HUMAN.
+5. User previews and confirms send (daemon-driven inject_prompt packet, fixes pre-existing bypass bug).
+6. Extension injects prompt via adapter (QwenDomAdapter or DeepSeekDomAdapter, resilient heuristics, no hashed classnames) or manual relay shows packet.
+7. Web brain (Qwen or DeepSeek) responds — DeepSeek R1 may emit <think>...</think> before final answer.
+8. Extension observes completion (isStreaming via stop button heuristic) or user pastes response.
+9. Daemon parser cleans thinking tags (clean_thinking_tags), then parses response via balanced JSON extraction (strict/fenced/repair).
+10. If valid tool call: validate schema, nonce, check policy, request approval if required, execute in sandbox or guarded local fallback, format tool_result, loop with next inject_prompt (daemon-driven).
+11. If no tool call: final answer (stripped of thinking tags for display), complete run.
+12. Failure / budget / approval denied / rate limit (including DeepSeek server busy/high traffic) / provider mismatch / dangerous uncertainty -> NEEDS_HUMAN + manual relay fallback + provider badge.
 
-## Non-Negotiable Rules (14)
-1. Qwen web only reasoning brain; daemon does not call Qwen APIs directly.
-2. Browser extension is dumb (read DOM, detect states, inject text, click send, sidebar UI, copy/paste relay, session health, heartbeat). Must not parse tool calls, validate schemas, choose tools, execute code, decide policy, store secrets, approve actions, or own run state.
-3. Local daemon is smart (run state, prompt building, tool-call parsing, nonce validation, schema validation, policy checks, secret redaction, tool execution, memory retrieval, skill selection, sandbox supervision, crash recovery, dashboard serving).
-4. Extension interceptor disarmed by default. Must not observe or parse normal Qwen conversations until Start Run clicked.
-5. One active run at a time. One bound browser tab per run. First tab to register wins. Second tab claiming same run_id rejected unless paused and user explicitly rebinds.
-6. Manual relay uses exact same daemon parser and validation path as automatic DOM extraction.
-7. All outbound content to Qwen web passes through outbound firewall (secret scanning and redaction before prompt assembly is sent).
+## Non-Negotiable Rules (16, extended for multi-brain)
+1. Web brain only reasoning brain (Qwen or DeepSeek); daemon does not call Qwen or DeepSeek APIs directly.
+2. Browser extension is dumb (read DOM, detect states, detect provider via URL, inject text, click send, sidebar UI, copy/paste relay, session health, heartbeat, doctor check). Must not parse tool calls, validate schemas, choose tools, execute code, decide policy, store secrets, approve actions, or own run state.
+3. Local daemon is smart (run state, provider registry, prompt building provider-aware, tool-call parsing with think stripping, nonce validation, schema validation, policy checks, secret redaction, tool execution, memory retrieval, skill selection, sandbox supervision, crash recovery, dashboard serving).
+4. Extension interceptor disarmed by default. Must not observe or parse normal web conversations until Start Run clicked.
+5. One active run at a time. One bound browser tab + one provider per run. First tab to register wins with provider. Second tab from different provider claiming same run_id rejected with PROVIDER_MISMATCH unless paused and user explicitly rebinds with consent (rebind_run + consent:true).
+6. Manual relay uses exact same daemon parser and validation path (including think stripping) as automatic DOM extraction.
+7. All outbound content to web brain passes through outbound firewall (secret scanning and redaction before prompt assembly is sent).
 8. All tool execution passes through policy. Tool metadata is single source of truth for approval defaults. Policy config only contains overrides and hard denies.
-9. Every run event-sourced in SQLite. Recoverable after daemon restart.
+9. Every run event-sourced in SQLite with provider field (runs.provider, runs.bound_provider, event_store.provider optional). Recoverable after daemon restart. Migration b2c3d4e5f6a7.
 10. Every tool call idempotent-aware. Side-effecting tools must not be blindly re-executed after crash/restart.
 11. All dangerous actions require approval by default (repo.apply_patch, shell.run, git.commit, git.push, package install, local execution fallback).
 12. Docker sandbox default execution environment. Local fallback disabled by default, allowlist-first, approval-required, clearly warned.
-13. Auto-send disabled by default. Semi-automatic human confirmation default.
-14. System fails closed. Unknown tools, invalid schemas, nonce mismatches, missing policy metadata, broken DOM contracts must not result in unsafe execution.
+13. Auto-send disabled by default, per-provider opt-in required. Semi-automatic human confirmation default. Wider jitter for DeepSeek due to stricter limits. Never bypasses approvals/firewall/policy.
+14. System fails closed. Unknown tools, invalid schemas, nonce mismatches, missing policy metadata, broken DOM contracts, provider mismatch, unknown provider must not result in unsafe execution. Fail to NEEDS_HUMAN + manual relay.
+15. Explicit host_permissions only: chat.qwen.ai, chat.deepseek.com, www.chat.deepseek.com, 127.0.0.1 — no <all_urls>.
+16. No hashed classnames anchoring (e.g., .f9bf7997) — use resilient heuristic/positional selectors, doctor check validates live selectors, fail-closed.
+
 
 ## State Machine States
 DISARMED, CREATED, PROMPT_BUILDING, COMPACTING, OUTBOUND_FIREWALL, AWAITING_USER_SEND, RELAY_WAITING, AWAITING_BRAIN, STREAMING, RESPONSE_COMPLETE, RESPONSE_UNCERTAIN, PARSING, TOOL_PROPOSED, FINAL_ANSWER, POLICY_CHECK, AWAITING_APPROVAL, EXECUTING_TOOL, TOOL_RESULT_READY, RESUMING, NEEDS_HUMAN, COMPLETED, CANCELED, FAILED.

@@ -1,35 +1,55 @@
-"""Daemon-side prompt builder skeleton."""
+"""Daemon-side prompt builder for QPP v1.8 multi-brain."""
 from __future__ import annotations
 
 from qpp_daemon.config import load_config
 from qpp_daemon.web_brain.parser import PROTOCOL_VERSION, generate_nonce, build_preamble
+from qpp_daemon.web_brain.providers import get_provider
 from qpp_daemon.skills.template_engine import interpolate_skill_prompt
 
 
-def build_prompt(run_id: str, task: str, skill_prompt: str = "", memory_items: list[str] = None, available_tools: list[str] = None) -> dict[str, str]:
+def build_prompt(
+    run_id: str,
+    task: str,
+    skill_prompt: str = "",
+    memory_items: list[str] = None,
+    available_tools: list[str] = None,
+    provider_id: str = "qwen",
+) -> dict[str, str]:
     nonce = generate_nonce()
-    preamble = build_preamble(run_id, nonce, task, PROTOCOL_VERSION)
+    provider = get_provider(provider_id or "qwen")
+    preamble = build_preamble(run_id, nonce, task, PROTOCOL_VERSION, provider=provider.id)
     memory_text = "\n".join(memory_items or [])
     tools_text = "\n".join(f"- {t}" for t in (available_tools or []))
-    # Interpolate safe variables in skill prompt
     context = {
         "task": task,
-        "project_context": task,  # Simplified; in production would load .qpp.yaml/project info
+        "project_context": task,
         "memory_context": "\n".join(memory_items or []),
         "tool_catalog": "\n".join(f"- {t}" for t in (available_tools or [])),
-        "safety_rules": "Only use listed tools. Request approval for dangerous actions. Never store secrets.",
+        "safety_rules": provider.get_safety_footer() if hasattr(provider, "get_safety_footer") else "Only use listed tools. Request approval for dangerous actions. Never store secrets.",
+        "provider": provider.id,
     }
     interpolated_skill = interpolate_skill_prompt(skill_prompt, context)
+    provider_note = provider.prompt_quirks.header_note if provider.prompt_quirks.header_note else ""
+    json_instr = provider.get_json_instruction()
+    thinking_handling = provider.get_thinking_instruction()
+    ack_instr = provider.prompt_quirks.ack_instruction
+    footer_safety = provider.get_safety_footer()
+
     prompt_text = (
         f"{preamble}\n"
+        f"{provider_note}\n"
+        f"{json_instr}\n"
+        f"{thinking_handling}\n"
+        f"{ack_instr}\n"
         f"{interpolated_skill}\n"
         f"Memory:\n{memory_text}\n"
         f"Available tools:\n{tools_text}\n"
-        f"Safety rules: Only use listed tools. Request approval for dangerous actions. Never store secrets.\n"
+        f"Safety rules: {footer_safety}\n"
     )
     return {
         "run_id": run_id,
         "nonce": nonce,
         "prompt": prompt_text,
         "protocol_version": PROTOCOL_VERSION,
+        "provider": provider.id,
     }

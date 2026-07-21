@@ -1,13 +1,13 @@
-"""FastAPI server: localhost-only, random port, health/version, WebSocket auth."""
+"""FastAPI server: localhost-only, random port, health/version, WebSocket auth. v1.8 multi-brain."""
 from __future__ import annotations
-from qpp_daemon.web_brain.parser import ParserStrategies, ParseError
+from qpp_daemon.web_brain.parser import ParserStrategies, ParseError, PROTOCOL_VERSION
 
 import asyncio
 import json
 import secrets
 import time
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Optional, Dict
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, status
@@ -30,6 +30,7 @@ from qpp_daemon.endpoints.dashboard import (
     export_run_redacted, export_run_full, export_debug_bundle,
 )
 from qpp_daemon.state_machine import State, validate_transition, get_next_state_from_heartbeat_loss, is_terminal
+from qpp_daemon.web_brain.providers import get_provider, is_supported, list_providers, detect_from_origin
 
 
 class ServerApp:
@@ -38,99 +39,98 @@ class ServerApp:
         self.auth_token: Optional[AuthToken] = None
         self.app: Optional[FastAPI] = None
         self.lock: Optional[SingletonLock] = None
+        self.bound_runs: Dict[str, Dict] = {}
 
     def build_app(self) -> FastAPI:
-        # Create storage dirs and singleton lock
         create_storage_dirs()
         self.lock = SingletonLock()
         if not self.lock.acquire():
             raise RuntimeError("Daemon singleton lock already held. Another instance running?")
 
-        # Generate auth token
         self.auth_token = generate_token(self.config.auth)
-
-        # Setup graceful shutdown
         install_handlers()
 
         @asynccontextmanager
         async def lifespan(app: FastAPI):
-            # Startup
-            from qpp_daemon.db.session import SessionLocal
             from qpp_daemon.db.models import init_engine
             from pathlib import Path
             db_path = Path.home() / ".qwen-pp" / "db" / "qpp.db"
             engine = init_engine(str(db_path))
             from qpp_daemon.db.models import create_tables
             create_tables(engine)
-            # Write runtime info
-            import json
             runtime_dir = DEFAULT_STORAGE_DIR / "runtime"
             runtime_dir.mkdir(parents=True, exist_ok=True)
             daemon_json_path = runtime_dir / "daemon.json"
             daemon_json_path.write_text(json.dumps({
                 "port": self.config.daemon.port,
-                "version": "1.7.0",
+                "version": "1.8.0",
+                "protocol_version": PROTOCOL_VERSION,
                 "pid": __import__("os").getpid(),
                 "public_dashboard_url_placeholder": f"http://localhost:{self.config.daemon.port}/dashboard",
                 "token": self.auth_token.token if self.auth_token else None,
+                "supported_providers": [p.id for p in list_providers()],
             }), encoding="utf-8")
-            # Restrictive permissions on token file if separate
-            # Token is in daemon.json; restrict it
             import stat, os
             os.chmod(str(daemon_json_path), stat.S_IRUSR | stat.S_IWUSR)
             yield
-            # Shutdown
             request_shutdown()
             if self.lock:
                 self.lock.release()
 
         app = FastAPI(lifespan=lifespan)
-        # Session middleware for cookie auth
         app.add_middleware(SessionMiddleware, secret_key=secrets.token_urlsafe(32), session_cookie=self.config.auth.dashboard_cookie_name, max_age=self.config.auth.token_expiry_seconds, https_only=self.config.auth.cookie_secure, same_site=self.config.auth.cookie_same_site)
         app.add_middleware(AuthMiddleware, expected_token=self.auth_token)
         app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-        # Health endpoint
         @app.get("/health")
         async def health():
-            return JSONResponse({"status": "ok", "shutdown_requested": is_shutdown_requested(), "version": "1.7.0"})
+            return JSONResponse({"status": "ok", "shutdown_requested": is_shutdown_requested(), "version": "1.8.0", "protocol_version": PROTOCOL_VERSION})
 
-        # Version endpoint
         @app.get("/version")
         async def version():
-            return JSONResponse({"version": "1.7.0", "protocol_version": self.config.system.protocol_version})
+            return JSONResponse({"version": "1.8.0", "protocol_version": self.config.system.protocol_version, "supported_providers": [p.id for p in list_providers()]})
 
-        # Auth endpoint: generate cookie for dashboard
         @app.get("/auth")
         async def auth_endpoint(request: Request):
-            # Validate host/referer for state-changing/auth requests
             if not validate_host(request) or not validate_origin_referer(request):
                 return JSONResponse({"error": "Invalid host or origin"}, status_code=status.HTTP_403_FORBIDDEN)
-            # Generate one-time session cookie
             request.session["authenticated"] = True
             request.session["token_ref"] = secrets.token_urlsafe(16)
             return JSONResponse({"status": "authenticated", "cookie_set": True, "cookie_name": self.config.auth.dashboard_cookie_name})
 
-        # Dashboard skeleton
         @app.get("/dashboard", response_class=HTMLResponse)
         async def dashboard():
-            html_content = """<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><title>Qwen-PP Dashboard</title></head>
+            providers_str = ", ".join([p.display_name for p in list_providers()])
+            html_content = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>QPP Dashboard v1.8</title></head>
 <body>
-<h1>Qwen-PP Dashboard</h1>
+<h1>QPP Dashboard v1.8 (Qwen-PP + DeepSeek)</h1>
 <p>Daemon status: running</p>
-<p>Port: <span id="port">{port}</span></p>
-<p>Connection instructions: Use WebSocket at ws://localhost:{port}/ws with Bearer token from ~/.qwen-pp/runtime/daemon.json</p>
-</body></html>""".format(port=self.config.daemon.port or "<random>")
+<p>Port: <span id="port">{self.config.daemon.port or "<random>"}</span></p>
+<p>Providers: {providers_str}</p>
+<p>Protocol: {PROTOCOL_VERSION}</p>
+<p>Connection: ws://localhost:{self.config.daemon.port or 8765}/ws</p>
+</body></html>"""
             return HTMLResponse(content=html_content)
 
-        # WebSocket endpoint with auth handshake timeout (5s)
+        @app.get("/api/providers")
+        async def api_providers():
+            provs = []
+            for p in list_providers():
+                provs.append({
+                    "id": p.id,
+                    "display_name": p.display_name,
+                    "origins": p.origins,
+                    "match_patterns": p.match_patterns,
+                    "tos_url": p.tos_url,
+                    "auto_send_defaults": p.auto_send_defaults,
+                })
+            return JSONResponse({"providers": provs, "default": self.config.brain.default, "supported": self.config.brain.supported})
+
         @app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
             await websocket.accept()
-            # No token required for local connections
-            await websocket.send_text(json.dumps({"status": "connected", "protocol_version": "1.7"}))
-            # Main loop: handle incoming messages
+            await websocket.send_text(json.dumps({"status": "connected", "protocol_version": PROTOCOL_VERSION, "supported_providers": [p.id for p in list_providers()]}))
             while not is_shutdown_requested():
                 try:
                     msg_data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
@@ -148,58 +148,209 @@ class ServerApp:
                         _lf.write(f"[IN] {msg_data}\n")
                 except Exception:
                     continue
+
                 if msg_type == "create_run":
                     from uuid import uuid4
                     import secrets as sec
+                    raw_provider = msg.get("provider") or msg.get("origin") or ""
+                    provider_obj = None
+                    if raw_provider and "http" in raw_provider:
+                        provider_obj = detect_from_origin(raw_provider)
+                    else:
+                        pid = (raw_provider or self.config.brain.default or "qwen").lower()
+                        provider_obj = get_provider(pid)
+                    provider_id = provider_obj.id
+                    if not is_supported(provider_id):
+                        provider_id = "qwen"
+                        provider_obj = get_provider("qwen")
+
                     run_id = str(uuid4())
                     nonce = sec.token_hex(16)
+                    task = msg.get("task") or msg.get("prompt") or "No task"
+                    try:
+                        from qpp_daemon.web_brain.prompt_builder import build_prompt
+                        prompt_packet = build_prompt(
+                            run_id=run_id,
+                            task=task,
+                            skill_prompt=msg.get("skill_prompt", ""),
+                            memory_items=msg.get("memory_items", []),
+                            available_tools=msg.get("available_tools", None),
+                            provider_id=provider_id,
+                        )
+                        prompt_text = prompt_packet.get("prompt", "")
+                    except Exception as e:
+                        prompt_text = f"[QPP Protocol v{PROTOCOL_VERSION}]\nRun ID: {run_id}\nNonce: {nonce}\nProvider: {provider_id}\nTask: {task}\n---\n"
+
+                    self.bound_runs[run_id] = {
+                        "provider": provider_id,
+                        "bound_tab_id": None,
+                        "created_at": time.time(),
+                        "nonce": nonce,
+                    }
+
+                    try:
+                        from qpp_daemon.db.models import Run, init_engine
+                        from sqlalchemy.orm import Session
+                        from pathlib import Path
+                        db_path = Path.home() / ".qwen-pp" / "db" / "qpp.db"
+                        engine = init_engine(str(db_path))
+                        with Session(engine) as session:
+                            run_obj = Run(
+                                run_id=run_id,
+                                session_nonce=nonce,
+                                state="CREATED",
+                                protocol_version=PROTOCOL_VERSION,
+                                provider=provider_id,
+                            )
+                            session.add(run_obj)
+                            session.commit()
+                    except Exception:
+                        pass
+
                     await websocket.send_text(json.dumps({
                         "type": "run_created",
                         "run_id": run_id,
                         "nonce": nonce,
-                        "status": "created"
+                        "provider": provider_id,
+                        "status": "created",
+                        "protocol_version": PROTOCOL_VERSION,
                     }))
+                    await asyncio.sleep(0.1)
+                    await websocket.send_text(json.dumps({
+                        "type": "inject_prompt",
+                        "run_id": run_id,
+                        "nonce": nonce,
+                        "provider": provider_id,
+                        "prompt": prompt_text,
+                    }))
+
+                elif msg_type == "tab_registered":
+                    run_id = msg.get("run_id")
+                    origin = msg.get("origin") or msg.get("url") or ""
+                    tab_id = msg.get("tab_id")
+                    provider_guess = detect_from_origin(origin).id if origin else get_provider(msg.get("provider", "qwen")).id
+                    if run_id and run_id in self.bound_runs:
+                        existing = self.bound_runs[run_id]
+                        if existing.get("provider") and existing["provider"] != provider_guess:
+                            await websocket.send_text(json.dumps({
+                                "type": "provider_mismatch",
+                                "run_id": run_id,
+                                "expected_provider": existing["provider"],
+                                "attempted_provider": provider_guess,
+                                "message": f"Provider mismatch: run bound to {existing['provider']} but tab claims {provider_guess}. Explicit rebind required.",
+                            }))
+                            continue
+                        existing["bound_tab_id"] = tab_id
+                        try:
+                            from qpp_daemon.db.models import init_engine
+                            from sqlalchemy.orm import Session
+                            from sqlalchemy import update
+                            from qpp_daemon.db.models import Run
+                            from pathlib import Path
+                            db_path = Path.home() / ".qwen-pp" / "db" / "qpp.db"
+                            engine = init_engine(str(db_path))
+                            with Session(engine) as session:
+                                session.execute(update(Run).where(Run.run_id == run_id).values(bound_tab_id=str(tab_id), bound_provider=provider_guess))
+                                session.commit()
+                        except Exception:
+                            pass
+                    else:
+                        if run_id:
+                            self.bound_runs[run_id] = {
+                                "provider": provider_guess,
+                                "bound_tab_id": tab_id,
+                                "created_at": time.time(),
+                            }
+                    await websocket.send_text(json.dumps({"type": "tab_registered_ack", "run_id": run_id, "provider": provider_guess}))
+
+                elif msg_type == "rebind_run":
+                    run_id = msg.get("run_id")
+                    new_provider = get_provider(msg.get("provider", "qwen")).id
+                    tab_id = msg.get("tab_id")
+                    consent = msg.get("consent", False)
+                    if not consent:
+                        await websocket.send_text(json.dumps({"type": "rebind_denied", "run_id": run_id, "reason": "Explicit consent required for provider rebind"}))
+                        continue
+                    if run_id in self.bound_runs:
+                        self.bound_runs[run_id]["provider"] = new_provider
+                        self.bound_runs[run_id]["bound_tab_id"] = tab_id
+                    await websocket.send_text(json.dumps({"type": "rebind_ok", "run_id": run_id, "provider": new_provider}))
+
                 elif msg_type == "cancel_run":
+                    run_id = msg.get("run_id")
+                    if run_id in self.bound_runs:
+                        del self.bound_runs[run_id]
                     await websocket.send_text(json.dumps({
                         "type": "run_cancelled",
-                        "run_id": msg.get("run_id"),
+                        "run_id": run_id,
                         "status": "cancelled"
                     }))
+
                 elif msg_type in ("manual_relay", "response_observed"):
                     text = msg.get("text", "")
                     run_id = msg.get("run_id", "")
+                    provider_hint = msg.get("provider") or msg.get("origin") or ""
+                    if "http" in provider_hint:
+                        provider_obj = detect_from_origin(provider_hint)
+                    else:
+                        provider_obj = get_provider(provider_hint or "qwen")
+                    provider_id = provider_obj.id
+                    if run_id in self.bound_runs:
+                        known_provider = self.bound_runs[run_id].get("provider")
+                        if known_provider:
+                            provider_id = known_provider
+                            provider_obj = get_provider(provider_id)
+
+                    try:
+                        text_cleaned_for_check = provider_obj.clean_response_text(text)
+                    except Exception:
+                        text_cleaned_for_check = text
+
                     text = ParserStrategies.strip_ab_comparison(text)
+                    text = ParserStrategies.clean_thinking_tags(text)
+
                     import re
                     if re.search(r'\b(?:ACK|ACKNOWLEDGED|RECEIVED)\b.*\bPART\b|\bPART\s*\d+\s*(?:OF|/)\s*\d+\b', text, re.IGNORECASE):
+                        from pathlib import Path
+                        _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                         with open(_log_path, "a", encoding="utf-8") as _lf:
-                            _lf.write(f"[MULTI_PART_ACK] text={repr(text)}\n")
+                            _lf.write(f"[MULTI_PART_ACK] provider={provider_id} text={repr(text)}\n")
                         await websocket.send_text(json.dumps({
                             "type": "multi_part_ack",
                             "run_id": run_id,
+                            "provider": provider_id,
                             "text": text
                         }))
                         continue
+
                     parsed = None
                     try:
-                        parsed = ParserStrategies.parse(text)
+                        parsed = ParserStrategies.parse(text, provider_id=provider_id)
+                        from pathlib import Path
+                        _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                         with open(_log_path, "a", encoding="utf-8") as _lf:
-                            _lf.write(f"[PARSE_OK] parsed={repr(parsed)}\n")
+                            _lf.write(f"[PARSE_OK] provider={provider_id} parsed={repr(parsed)}\n")
                     except ParseError as exc:
+                        from pathlib import Path
+                        _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                         with open(_log_path, "a", encoding="utf-8") as _lf:
-                            _lf.write(f"[PARSE_ERR] text={repr(text)} exc={exc}\n")
-                        # No tool call found – treat as final answer
+                            _lf.write(f"[PARSE_ERR] provider={provider_id} text={repr(text)} exc={exc}\n")
                         await websocket.send_text(json.dumps({
                             "type": "final_answer",
                             "run_id": run_id,
-                            "text": text
+                            "provider": provider_id,
+                            "text": text_cleaned_for_check or text
                         }))
                         continue
                     except Exception as e:
+                        from pathlib import Path
+                        _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                         with open(_log_path, "a", encoding="utf-8") as _lf:
-                            _lf.write(f"[PARSE_EXC] text={repr(text)} exc={type(e).__name__}: {e}\n")
+                            _lf.write(f"[PARSE_EXC] provider={provider_id} text={repr(text)} exc={type(e).__name__}: {e}\n")
                         await websocket.send_text(json.dumps({
                             "type": "parse_error",
                             "run_id": run_id,
+                            "provider": provider_id,
                             "error": str(e)
                         }))
                         continue
@@ -209,53 +360,84 @@ class ServerApp:
 
                     tool_name = parsed.get("tool")
                     if not tool_name:
+                        from pathlib import Path
+                        _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                         with open(_log_path, "a", encoding="utf-8") as _lf:
-                            _lf.write(f"[NO_TOOL_NAME] parsed={repr(parsed)} text={repr(text)}\n")
-                        # No tool call – treat as final answer
+                            _lf.write(f"[NO_TOOL_NAME] provider={provider_id} parsed={repr(parsed)} text={repr(text)}\n")
                         await websocket.send_text(json.dumps({
                             "type": "final_answer",
                             "run_id": run_id,
-                            "text": text
+                            "provider": provider_id,
+                            "text": text_cleaned_for_check or text
                         }))
                     else:
                         params = parsed.get("parameters", {})
                         try:
-                            # Import the tool execution function.
-                            # If the exact function name or module path is different, adapt it.
                             from qpp_daemon.tools.registry import execute_tool
                             result = execute_tool(tool_name, params)
+                            from pathlib import Path
+                            _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                             with open(_log_path, "a", encoding="utf-8") as _lf:
-                                _lf.write(f"[TOOL_RESULT] tool={tool_name} result={repr(result)[:200]}\n")
+                                _lf.write(f"[TOOL_RESULT] provider={provider_id} tool={tool_name} result={repr(result)[:200]}\n")
                             await websocket.send_text(json.dumps({
                                 "type": "tool_result",
                                 "run_id": run_id,
+                                "provider": provider_id,
                                 "tool": tool_name,
                                 "result": result
                             }))
+                            try:
+                                from qpp_daemon.web_brain.prompt_builder import build_prompt as bp
+                                next_prompt_packet = bp(
+                                    run_id=run_id,
+                                    task=f"Tool {tool_name} result: {str(result)[:2000]}",
+                                    provider_id=provider_id,
+                                )
+                                await asyncio.sleep(0.2)
+                                await websocket.send_text(json.dumps({
+                                    "type": "inject_prompt",
+                                    "run_id": run_id,
+                                    "provider": provider_id,
+                                    "tool_result": result,
+                                    "prompt": next_prompt_packet.get("prompt", ""),
+                                    "nonce": next_prompt_packet.get("nonce", ""),
+                                }))
+                            except Exception:
+                                pass
                         except Exception as e:
+                            from pathlib import Path
+                            _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
                             with open(_log_path, "a", encoding="utf-8") as _lf:
-                                _lf.write(f"[TOOL_ERR] tool={tool_name} exc={type(e).__name__}: {e}\n")
+                                _lf.write(f"[TOOL_ERR] provider={provider_id} tool={tool_name} exc={type(e).__name__}: {e}\n")
                             await websocket.send_text(json.dumps({
                                 "type": "tool_error",
                                 "run_id": run_id,
+                                "provider": provider_id,
                                 "tool": tool_name,
                                 "error": str(e)
                             }))
+                elif msg_type == "heartbeat":
+                    run_id = msg.get("runId") or msg.get("run_id")
+                    if run_id in self.bound_runs:
+                        self.bound_runs[run_id]["last_heartbeat"] = time.time()
+                    await websocket.send_text(json.dumps({"type": "heartbeat_ack", "run_id": run_id}))
                 else:
                     await websocket.send_text(json.dumps({"echo": msg_data, "timestamp": time.time()}))
             await websocket.close()
 
-
-        # API endpoints for dashboard
         @app.get("/api/runs")
         async def api_runs():
-            return JSONResponse({"runs": list_runs()})
+            runs = list_runs()
+            return JSONResponse({"runs": runs, "providers": [p.id for p in list_providers()]})
 
         @app.get("/api/runs/{run_id}")
         async def api_run(run_id: str):
             detail = get_run_detail(run_id)
             if detail is None:
                 return JSONResponse({"error": "Not found"}, status_code=status.HTTP_404_NOT_FOUND)
+            if run_id in self.bound_runs and "provider" in self.bound_runs[run_id]:
+                if not detail.get("provider"):
+                    detail["provider"] = self.bound_runs[run_id]["provider"]
             return JSONResponse(detail)
 
         @app.get("/api/replay/{run_id}")
@@ -331,7 +513,10 @@ class ServerApp:
 
         @app.get("/api/doctor")
         async def api_doctor():
-            return JSONResponse(get_doctor_check())
+            doctor = get_doctor_check()
+            doctor["supported_providers"] = [p.id for p in list_providers()]
+            doctor["provider_details"] = {p.id: {"origins": p.origins, "tos_url": p.tos_url} for p in list_providers()}
+            return JSONResponse(doctor)
 
         @app.get("/api/export/run/{run_id}")
         async def api_export_run(run_id: str, full: bool = False, consent_granted: bool = False):
@@ -341,32 +526,32 @@ class ServerApp:
 
         @app.get("/api/debug_bundle/{run_id}")
         async def api_debug_bundle(run_id: str):
-            return JSONResponse(export_debug_bundle(run_id))
+            bundle = export_debug_bundle(run_id)
+            if run_id in self.bound_runs:
+                bundle["provider"] = self.bound_runs[run_id].get("provider")
+            return JSONResponse(bundle)
 
-        # Turn counter endpoint (minimal)
         @app.get("/api/turns/{run_id}")
         async def api_turns(run_id: str):
             timeline = get_run_timeline(run_id)
             turn_count = len([t for t in timeline if t.get("turn_id")])
             return JSONResponse({"run_id": run_id, "turn_count": turn_count, "events": len(timeline)})
 
-        # Budget warning endpoint (simplified)
         @app.get("/api/budget/{run_id}")
         async def api_budget(run_id: str):
             timeline = get_run_timeline(run_id)
             event_count = len(timeline)
-            budget_warning = event_count > 0.8 * 100  # Placeholder budget threshold
+            budget_warning = event_count > 0.8 * 100
             return JSONResponse({"run_id": run_id, "events": event_count, "budget_warning": budget_warning, "budget_percent": int(event_count / 100 * 100)})
 
-        # Pause/cancel controls (minimal)
         @app.post("/api/run/cancel")
         async def api_cancel(request: Request):
             body = await request.json()
             run_id = body.get("run_id")
-            # Minimal: document that cancel is requested
+            if run_id in self.bound_runs:
+                del self.bound_runs[run_id]
             return JSONResponse({"run_id": run_id, "cancel_requested": True, "status": "CANCELING"})
 
-        # User-friendly error panel endpoint
         @app.get("/api/errors/recovery")
         async def api_recovery():
             return JSONResponse({
@@ -375,6 +560,8 @@ class ServerApp:
                     "approval_denied": "Review the approval request and edit args if needed.",
                     "loop_guard_tripped": "Review repeated errors manually; same args or error occurred multiple times.",
                     "policy_denied": "Hard deny list or unknown tool detected; check policy config.",
+                    "provider_mismatch": "Run is bound to a different provider (Qwen vs DeepSeek). Rebind with explicit consent or start new run on desired provider.",
+                    "dom_broken": "Selectors may have changed (site update). Run doctor check, manual relay fallback available.",
                 }
             })
 

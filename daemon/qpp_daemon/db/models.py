@@ -33,6 +33,7 @@ class EventStore(Base):
     nonce: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
 
 class Run(Base):
@@ -40,11 +41,13 @@ class Run(Base):
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
     session_nonce: Mapped[str] = mapped_column(String(128), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    protocol_version: Mapped[str] = mapped_column(String(16), default="1.7", nullable=False)
+    protocol_version: Mapped[str] = mapped_column(String(16), default="1.8", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     bound_tab_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     task_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="qwen", server_default="qwen")
+    bound_provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
 
 class Idempotency(Base):
@@ -63,7 +66,7 @@ class Approval(Base):
     turn_id: Mapped[str] = mapped_column(String(64), nullable=False)
     tool_call_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     action_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")  # pending, approved, denied, timeout
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     requested_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
@@ -96,14 +99,12 @@ def init_engine(db_path: str = ":memory:") -> Engine:
         connect_args={"check_same_thread": False},
         poolclass=None,
     )
-    # Enable WAL mode for SQLite
     def _set_wal(dbapi_connection, connection_record):
         import sqlite3
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL;")
         cursor.execute("PRAGMA foreign_keys=ON;")
         cursor.close()
-
     event.listen(engine, "connect", _set_wal)
     return engine
 
