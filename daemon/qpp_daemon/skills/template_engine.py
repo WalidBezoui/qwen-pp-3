@@ -1,5 +1,5 @@
 """Safe prompt template interpolation for skills."""
-from daemon.qpp_daemon.skills.manifest import SAFE_TEMPLATE_VARS
+from qpp_daemon.skills.manifest import SAFE_TEMPLATE_VARS
 
 
 def interpolate_skill_prompt(prompt: str, context: dict) -> str:

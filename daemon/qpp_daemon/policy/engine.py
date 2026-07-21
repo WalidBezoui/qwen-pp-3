@@ -16,8 +16,8 @@ import logging
 from pathlib import Path
 from typing import Optional, Any
 
-from daemon.qpp_daemon.config import load_config, Config, PolicyConfig, ApprovalConfig
-from daemon.qpp_daemon.skills.manifest import SkillManifest, DEFAULT_ALLOWED_TOOLS, UnknownToolError, DisallowedToolError
+from qpp_daemon.config import load_config, Config, PolicyConfig, ApprovalConfig
+from qpp_daemon.skills.manifest import SkillManifest, DEFAULT_ALLOWED_TOOLS, UnknownToolError, DisallowedToolError
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ class PolicyEngine:
         """Retrieve metadata for a tool from registry/skills/manifests.
         Returns None if unknown (fail-closed)."""
         # Try to find in skills manifest
-        from daemon.qpp_daemon.skills.manifest import get_skill_by_name
+        from qpp_daemon.skills.manifest import get_skill_by_name
         # If tool_name matches a skill name
         skill = get_skill_by_name(tool_name)
         if skill:
@@ -102,21 +102,10 @@ class PolicyEngine:
                 "risk_level": skill.risk_level,
                 "side_effects": skill.side_effects,
             }
-        # Try built-in tool definitions (simplified lookup)
-        # For v1.7, we use a minimal registry based on known tool names
-        known_metadata = {
-            "tests.run": {"approval_required": False, "dangerous_actions": [], "side_effects": ["test_execution"]},
-            "lint.run": {"approval_required": False, "dangerous_actions": [], "side_effects": ["lint_check"]},
-            "repo.read_file": {"approval_required": False, "dangerous_actions": [], "side_effects": ["file_read"]},
-            "repo.apply_patch": {"approval_required": True, "dangerous_actions": ["patch_application"], "side_effects": ["file_modification"]},
-            "build.run": {"approval_required": False, "dangerous_actions": [], "side_effects": ["build_execution"]},
-            "typecheck.run": {"approval_required": False, "dangerous_actions": [], "side_effects": ["type_check"]},
-            "shell.run": {"approval_required": True, "dangerous_actions": ["arbitrary_execution"], "side_effects": ["command_execution"]},
-            "approval.request": {"approval_required": False, "dangerous_actions": [], "side_effects": ["approval_request"]},
-            "memory.recall": {"approval_required": False, "dangerous_actions": [], "side_effects": ["memory_retrieval"]},
-        }
-        if tool_name in known_metadata:
-            return known_metadata[tool_name]
+        # Try built-in tool definitions from central registry
+        from qpp_daemon.tools.registry import TOOL_METADATA
+        if tool_name in TOOL_METADATA:
+            return TOOL_METADATA[tool_name]
         # Unknown tool -> fail closed (None)
         return None
 

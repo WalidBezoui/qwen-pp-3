@@ -1,0 +1,8 @@
+name: explain.error
+version: '1.0.0'
+description: Explain error messages and give clear remediation advice.
+prompt: |
+  Explain the meaning of the error or warning message clearly.
+  Suggest concrete steps to resolve it.
+allowed_tools:
+  - repo.read_file

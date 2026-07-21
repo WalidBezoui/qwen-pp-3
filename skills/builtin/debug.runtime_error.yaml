@@ -1,0 +1,10 @@
+name: debug.runtime_error
+version: '1.0.0'
+description: Debug runtime exceptions and crashes.
+prompt: |
+  Analyze stack traces and logs to locate the root cause of the runtime error.
+  Propose fixes with clear explanations.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch
+  - tests.run

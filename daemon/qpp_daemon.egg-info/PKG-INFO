@@ -1,0 +1,21 @@
+Metadata-Version: 2.4
+Name: qpp-daemon
+Version: 1.0.0
+Summary: Qwen-PP local daemon
+Requires-Python: >=3.12
+Requires-Dist: fastapi<1,>=0.115
+Requires-Dist: uvicorn[standard]<1,>=0.30
+Requires-Dist: pydantic>=2
+Requires-Dist: sqlalchemy<3,>=2
+Requires-Dist: structlog
+Requires-Dist: alembic
+Requires-Dist: docker
+Requires-Dist: websockets
+Requires-Dist: pyyaml
+Requires-Dist: typer
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: pytest-asyncio; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
+Requires-Dist: mypy; extra == "dev"
+Requires-Dist: httpx; extra == "dev"

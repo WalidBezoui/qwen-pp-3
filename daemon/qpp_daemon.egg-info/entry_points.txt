@@ -1,0 +1,2 @@
+[console_scripts]
+qppd = qpp_daemon.cli:main

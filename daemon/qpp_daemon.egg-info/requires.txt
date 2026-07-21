@@ -1,0 +1,17 @@
+fastapi<1,>=0.115
+uvicorn[standard]<1,>=0.30
+pydantic>=2
+sqlalchemy<3,>=2
+structlog
+alembic
+docker
+websockets
+pyyaml
+typer
+
+[dev]
+pytest
+pytest-asyncio
+ruff
+mypy
+httpx

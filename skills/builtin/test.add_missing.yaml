@@ -1,0 +1,10 @@
+name: test.add_missing
+version: '1.0.0'
+description: Write missing unit tests for uncovered code.
+prompt: |
+  Examine the target code and identify edge cases and missing coverage.
+  Write comprehensive unit tests following existing conventions.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch
+  - tests.run

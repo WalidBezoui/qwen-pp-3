@@ -97,3 +97,19 @@ class TestMemorySchema:
         import_memory_json(json_str)
         count_after = sqlite3.connect(str(memory_store.MEMORY_DB_PATH)).execute("SELECT COUNT(*) FROM memory_entries").fetchone()[0]
         assert count_after >= count_before
+
+    def test_empty_and_syntax_error_query(self):
+        from qpp_daemon.tools.registry import execute_tool
+        store(MemoryEntry(title="Sample Fact", content="This is a test fact for empty queries."))
+        # Test empty query
+        res = execute_tool("memory.retrieve", {"query": ""})
+        assert res["status"] == "ok"
+        assert len(res["entries"]) >= 1
+
+        # Test FTS5 special/syntax characters that caused OperationalError before
+        res_syntax = execute_tool("memory.retrieve", {"query": 'fts5: syntax error near ""'})
+        assert res_syntax["status"] == "ok"
+
+        res_wildcard = execute_tool("memory.retrieve", {"query": "*"})
+        assert res_wildcard["status"] == "ok"
+        assert len(res_wildcard["entries"]) >= 1

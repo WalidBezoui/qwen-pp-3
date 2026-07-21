@@ -1,5 +1,5 @@
 """Memory budget: token/char truncation for injection."""
-from daemon.qpp_daemon.memory.search import retrieve
+from qpp_daemon.memory.search import retrieve
 
 
 def build_memory_context(keyword: str, max_chars: int = 1500, scope_filter: str = "global") -> list[str]:

@@ -8,13 +8,13 @@ import os
 import sys
 from pathlib import Path
 
-from daemon.qpp_daemon.config import load_config, ConfigError
-from daemon.qpp_daemon.singleton import SingletonLock
-from daemon.qpp_daemon.auth import generate_token
+from qpp_daemon.config import load_config, ConfigError
+from qpp_daemon.singleton import SingletonLock
+from qpp_daemon.auth import generate_token
 
 
 def cmd_start(args) -> int:
-    from daemon.qpp_daemon.server import ServerApp
+    from qpp_daemon.server import ServerApp
     cfg = load_config(args.config)
     app = ServerApp(cfg)
     print(f"Starting daemon on {cfg.daemon.host}:{cfg.daemon.port or 'random'}")
@@ -76,15 +76,15 @@ def cmd_dashboard(args) -> int:
 
 
 def cmd_doctor(args) -> int:
-    from daemon.qpp_daemon.config import load_config
+    from qpp_daemon.config import load_config
     try:
         cfg = load_config(args.config)
         print("Config: OK")
     except ConfigError as exc:
         print(f"Config: ERROR - {exc}")
     # Check storage dirs
-    from daemon.qpp_daemon.storage import DIRECTORYS
-    for d in DIRECTORYS:
+    from qpp_daemon.storage import DIRECTORIES
+    for d in DIRECTORIES:
         if d.exists() and d.is_dir():
             print(f"Storage dir {d}: OK")
         else:
@@ -93,7 +93,7 @@ def cmd_doctor(args) -> int:
     lock_path = Path.home() / ".qwen-pp" / "runtime" / "daemon.lock"
     print(f"Singleton lock file: {'HELD' if lock_path.exists() else 'FREE'}")
     # Check DB
-    from daemon.qpp_daemon.db.models import init_engine
+    from qpp_daemon.db.models import init_engine
     db_path = Path.home() / ".qwen-pp" / "db" / "qpp.db"
     try:
         engine = init_engine(str(db_path))
@@ -101,6 +101,12 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"SQLite DB: ERROR - {exc}")
     return 0
+
+
+def doctor(args=None) -> int:
+    if args is None:
+        args = argparse.Namespace(config="configs/default.yaml")
+    return cmd_doctor(args)
 
 
 def main(argv: list[str] | None = None) -> int:

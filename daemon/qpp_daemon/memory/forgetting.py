@@ -4,8 +4,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta
 
-from daemon.qpp_daemon.memory.model import MEMORY_DB_PATH, init_memory_db
-from daemon.qpp_daemon.memory.secret_scan import contains_secrets
+from qpp_daemon.memory.model import MEMORY_DB_PATH, init_memory_db
+from qpp_daemon.memory.secret_scan import contains_secrets
 
 
 def apply_forgetting():

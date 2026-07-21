@@ -1,0 +1,10 @@
+name: fix.failing_test
+version: '1.0.0'
+description: Diagnose and fix failing unit tests.
+prompt: |
+  Examine the failing test output and target files.
+  Propose minimal, safe changes to make the test pass.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch
+  - tests.run

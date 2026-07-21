@@ -1,6 +1,6 @@
 """Doctor checks for sandbox environment."""
-from daemon.qpp_daemon.sandbox.supervisor import SandboxSupervisor
-from daemon.qpp_daemon.sandbox.local_fallback import is_command_approved
+from qpp_daemon.sandbox.supervisor import SandboxSupervisor
+from qpp_daemon.sandbox.local_fallback import is_command_approved
 
 
 def check_sandbox():

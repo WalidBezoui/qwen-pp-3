@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from daemon.qpp_daemon.state_machine import State, get_next_state_from_heartbeat_loss
+from qpp_daemon.state_machine import State, get_next_state_from_heartbeat_loss
 
 
 class HeartbeatTracker:

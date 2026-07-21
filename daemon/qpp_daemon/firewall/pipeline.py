@@ -17,9 +17,9 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from daemon.qpp_daemon.firewall.secret_patterns import find_all_secrets
-from daemon.qpp_daemon.firewall.redaction_hook import redact_text, log_redaction_events, handle_required_secret
-from daemon.qpp_daemon.firewall.attachment import enforce_size_limits, DEFAULT_INLINE_CHAR_THRESHOLD, DEFAULT_ATTACHMENT_CHAR_THRESHOLD
+from qpp_daemon.firewall.secret_patterns import find_all_secrets
+from qpp_daemon.firewall.redaction_hook import redact_text, log_redaction_events, handle_required_secret
+from qpp_daemon.firewall.attachment import enforce_size_limits, DEFAULT_INLINE_CHAR_THRESHOLD, DEFAULT_ATTACHMENT_CHAR_THRESHOLD
 
 logger = logging.getLogger(__name__)
 

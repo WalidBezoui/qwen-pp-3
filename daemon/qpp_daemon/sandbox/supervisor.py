@@ -9,7 +9,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from daemon.qpp_daemon.config import load_config
+from qpp_daemon.config import load_config
 
 DEFAULT_CONTAINER_OPTIONS = {
     "rm": True,

@@ -15,9 +15,9 @@ import logging
 from typing import Optional
 from datetime import datetime
 
-from daemon.qpp_daemon.config import Config, load_config
-from daemon.qpp_daemon.state_machine import State, is_terminal
-from daemon.qpp_daemon.web_brain.session_health import SessionHealth, detect_health
+from qpp_daemon.config import Config, load_config
+from qpp_daemon.state_machine import State, is_terminal
+from qpp_daemon.web_brain.session_health import SessionHealth, detect_health
 
 logger = logging.getLogger(__name__)
 

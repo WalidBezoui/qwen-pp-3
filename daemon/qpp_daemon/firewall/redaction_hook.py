@@ -13,7 +13,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from daemon.qpp_daemon.firewall.secret_patterns import find_all_secrets
+from qpp_daemon.firewall.secret_patterns import find_all_secrets
 
 logger = logging.getLogger(__name__)
 

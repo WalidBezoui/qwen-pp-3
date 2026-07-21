@@ -1,0 +1,8 @@
+name: lint.fix
+version: '1.0.0'
+description: Automatically resolve linter warnings and errors.
+prompt: |
+  Analyze lint violations and apply clean fixes across target files.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch

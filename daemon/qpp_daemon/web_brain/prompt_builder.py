@@ -1,9 +1,9 @@
 """Daemon-side prompt builder skeleton."""
 from __future__ import annotations
 
-from daemon.qpp_daemon.config import load_config
-from daemon.qpp_daemon.web_brain.parser import PROTOCOL_VERSION, generate_nonce, build_preamble
-from daemon.qpp_daemon.skills.template_engine import interpolate_skill_prompt
+from qpp_daemon.config import load_config
+from qpp_daemon.web_brain.parser import PROTOCOL_VERSION, generate_nonce, build_preamble
+from qpp_daemon.skills.template_engine import interpolate_skill_prompt
 
 
 def build_prompt(run_id: str, task: str, skill_prompt: str = "", memory_items: list[str] = None, available_tools: list[str] = None) -> dict[str, str]:

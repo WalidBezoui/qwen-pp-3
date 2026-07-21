@@ -5,8 +5,8 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-from daemon.qpp_daemon.memory.model import MemoryEntry, MEMORY_DB_PATH, init_memory_db
-from daemon.qpp_daemon.memory.secret_scan import contains_secrets
+from qpp_daemon.memory.model import MemoryEntry, MEMORY_DB_PATH, init_memory_db
+from qpp_daemon.memory.secret_scan import contains_secrets
 
 
 def compute_content_hash(text: str) -> str:

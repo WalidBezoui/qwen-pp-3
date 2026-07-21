@@ -1,8 +1,8 @@
 """Memory inspector dashboard endpoints (function-level)."""
-from daemon.qpp_daemon.memory.store import retrieve, forget, init_memory_db
-from daemon.qpp_daemon.memory.search import retrieve as memory_retrieve
+from qpp_daemon.memory.store import retrieve, forget, init_memory_db
+from qpp_daemon.memory.search import retrieve as memory_retrieve
 import sqlite3
-from daemon.qpp_daemon.memory.model import MEMORY_DB_PATH
+from qpp_daemon.memory.model import MEMORY_DB_PATH
 
 
 def list_entries(scope_filter: str = "global", limit: int = 50) -> list[dict]:

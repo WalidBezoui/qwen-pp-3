@@ -1,5 +1,5 @@
 """Feed only excerpts to prompt builder for verification results."""
-from daemon.qpp_daemon.verification.engine import VerificationReport
+from qpp_daemon.verification.engine import VerificationReport
 
 
 def build_prompt_excerpts(report: VerificationReport) -> list[str]:

@@ -1,0 +1,7 @@
+name: memory.summarize_session
+version: '1.0.0'
+description: Summarize session learnings and save to persistent memory.
+prompt: |
+  Summarize key architectural decisions, gotchas, and patterns from this session.
+allowed_tools:
+  - repo.read_file

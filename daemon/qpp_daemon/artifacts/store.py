@@ -5,7 +5,7 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-from daemon.qpp_daemon.repo_intel.patch_engine import get_workspace_path
+from qpp_daemon.repo_intel.patch_engine import get_workspace_path
 
 
 def get_db_path() -> Path:

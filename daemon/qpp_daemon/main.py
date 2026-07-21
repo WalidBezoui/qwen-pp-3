@@ -6,7 +6,7 @@ import sys
 
 # Delegate to CLI for subcommands
 def main(argv: list[str] | None = None) -> int:
-    from daemon.qpp_daemon.cli import main as cli_main
+    from qpp_daemon.cli import main as cli_main
     return cli_main(argv)
 
 if __name__ == "__main__":

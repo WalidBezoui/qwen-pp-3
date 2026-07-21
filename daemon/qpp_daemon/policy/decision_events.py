@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from daemon.qpp_daemon.policy.engine import PolicyDecisionEvent
+from qpp_daemon.policy.engine import PolicyDecisionEvent
 
 
 class PolicyDecisionLog:

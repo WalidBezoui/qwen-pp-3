@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from daemon.qpp_daemon.storage import DEFAULT_STORAGE_DIR
+from qpp_daemon.storage import DEFAULT_STORAGE_DIR
 
 MEMORY_DB_PATH = DEFAULT_STORAGE_DIR / "memory.db"
 

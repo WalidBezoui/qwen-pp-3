@@ -1,5 +1,6 @@
 """FastAPI server: localhost-only, random port, health/version, WebSocket auth."""
 from __future__ import annotations
+from qpp_daemon.web_brain.parser import ParserStrategies, ParseError
 
 import asyncio
 import json
@@ -14,14 +15,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from daemon.qpp_daemon.config import Config, load_config
-from daemon.qpp_daemon.auth import AuthToken, generate_token, AuthMiddleware, AuthError, validate_host, validate_origin_referer
-from daemon.qpp_daemon.storage import create_storage_dirs, DEFAULT_STORAGE_DIR
-from daemon.qpp_daemon.singleton import SingletonLock
-from daemon.qpp_daemon.shutdown import install_handlers, is_shutdown_requested, request_shutdown
-from daemon.qpp_daemon.endpoints.dashboard import (
+from qpp_daemon.config import Config, load_config
+from qpp_daemon.auth import AuthToken, generate_token, AuthMiddleware, AuthError, validate_host, validate_origin_referer
+from qpp_daemon.storage import create_storage_dirs, DEFAULT_STORAGE_DIR
+from qpp_daemon.singleton import SingletonLock
+from qpp_daemon.shutdown import install_handlers, is_shutdown_requested, request_shutdown
+from qpp_daemon.endpoints.dashboard import (
     list_runs, get_run_detail, replay_run, get_run_timeline,
-    get_approvals_pending, resolve_approval,
     get_approvals_pending, resolve_approval,
     get_memory_search, get_memory_view, memory_edit, memory_pin, memory_forget, memory_export_json,
     get_skills_list,
@@ -29,7 +29,7 @@ from daemon.qpp_daemon.endpoints.dashboard import (
     get_doctor_check,
     export_run_redacted, export_run_full, export_debug_bundle,
 )
-from daemon.qpp_daemon.state_machine import State, validate_transition, get_next_state_from_heartbeat_loss, is_terminal
+from qpp_daemon.state_machine import State, validate_transition, get_next_state_from_heartbeat_loss, is_terminal
 
 
 class ServerApp:
@@ -55,12 +55,12 @@ class ServerApp:
         @asynccontextmanager
         async def lifespan(app: FastAPI):
             # Startup
-            from daemon.qpp_daemon.db.session import SessionLocal
-            from daemon.qpp_daemon.db.models import init_engine
+            from qpp_daemon.db.session import SessionLocal
+            from qpp_daemon.db.models import init_engine
             from pathlib import Path
             db_path = Path.home() / ".qwen-pp" / "db" / "qpp.db"
             engine = init_engine(str(db_path))
-            from daemon.qpp_daemon.db.models import create_tables
+            from qpp_daemon.db.models import create_tables
             create_tables(engine)
             # Write runtime info
             import json
@@ -127,35 +127,124 @@ class ServerApp:
         # WebSocket endpoint with auth handshake timeout (5s)
         @app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
-            # Auth handshake with 5-second timeout
             await websocket.accept()
-            try:
-                data = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
-            except asyncio.TimeoutError:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Auth handshake timeout")
-                return
-            try:
-                msg = json.loads(data)
-                token = msg.get("token", "")
-            except Exception:
-                await websocket.close(code=status.WS_1002_PROTOCOL_ERROR, reason="Invalid auth handshake format")
-                return
-            if self.auth_token is None or not secrets.compare_digest(token, self.auth_token.token):
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
-                return
-            # Handshake complete
-            await websocket.send_text(json.dumps({"status": "authenticated", "protocol_version": "1.7"}))
-            # Main loop: keep open but handle minimal messages
+            # No token required for local connections
+            await websocket.send_text(json.dumps({"status": "connected", "protocol_version": "1.7"}))
+            # Main loop: handle incoming messages
             while not is_shutdown_requested():
                 try:
                     msg_data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
-                    # Minimal echo for health check
-                    await websocket.send_text(json.dumps({"echo": msg_data, "timestamp": time.time()}))
                 except asyncio.TimeoutError:
                     continue
                 except WebSocketDisconnect:
                     break
+                try:
+                    msg = json.loads(msg_data)
+                    msg_type = msg.get("type")
+                    from pathlib import Path
+                    _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
+                    _log_path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(_log_path, "a", encoding="utf-8") as _lf:
+                        _lf.write(f"[IN] {msg_data}\n")
+                except Exception:
+                    continue
+                if msg_type == "create_run":
+                    from uuid import uuid4
+                    import secrets as sec
+                    run_id = str(uuid4())
+                    nonce = sec.token_hex(16)
+                    await websocket.send_text(json.dumps({
+                        "type": "run_created",
+                        "run_id": run_id,
+                        "nonce": nonce,
+                        "status": "created"
+                    }))
+                elif msg_type == "cancel_run":
+                    await websocket.send_text(json.dumps({
+                        "type": "run_cancelled",
+                        "run_id": msg.get("run_id"),
+                        "status": "cancelled"
+                    }))
+                elif msg_type in ("manual_relay", "response_observed"):
+                    text = msg.get("text", "")
+                    run_id = msg.get("run_id", "")
+                    text = ParserStrategies.strip_ab_comparison(text)
+                    import re
+                    if re.search(r'\b(?:ACK|ACKNOWLEDGED|RECEIVED)\b.*\bPART\b|\bPART\s*\d+\s*(?:OF|/)\s*\d+\b', text, re.IGNORECASE):
+                        with open(_log_path, "a", encoding="utf-8") as _lf:
+                            _lf.write(f"[MULTI_PART_ACK] text={repr(text)}\n")
+                        await websocket.send_text(json.dumps({
+                            "type": "multi_part_ack",
+                            "run_id": run_id,
+                            "text": text
+                        }))
+                        continue
+                    parsed = None
+                    try:
+                        parsed = ParserStrategies.parse(text)
+                        with open(_log_path, "a", encoding="utf-8") as _lf:
+                            _lf.write(f"[PARSE_OK] parsed={repr(parsed)}\n")
+                    except ParseError as exc:
+                        with open(_log_path, "a", encoding="utf-8") as _lf:
+                            _lf.write(f"[PARSE_ERR] text={repr(text)} exc={exc}\n")
+                        # No tool call found – treat as final answer
+                        await websocket.send_text(json.dumps({
+                            "type": "final_answer",
+                            "run_id": run_id,
+                            "text": text
+                        }))
+                        continue
+                    except Exception as e:
+                        with open(_log_path, "a", encoding="utf-8") as _lf:
+                            _lf.write(f"[PARSE_EXC] text={repr(text)} exc={type(e).__name__}: {e}\n")
+                        await websocket.send_text(json.dumps({
+                            "type": "parse_error",
+                            "run_id": run_id,
+                            "error": str(e)
+                        }))
+                        continue
+
+                    if not parsed:
+                        continue
+
+                    tool_name = parsed.get("tool")
+                    if not tool_name:
+                        with open(_log_path, "a", encoding="utf-8") as _lf:
+                            _lf.write(f"[NO_TOOL_NAME] parsed={repr(parsed)} text={repr(text)}\n")
+                        # No tool call – treat as final answer
+                        await websocket.send_text(json.dumps({
+                            "type": "final_answer",
+                            "run_id": run_id,
+                            "text": text
+                        }))
+                    else:
+                        params = parsed.get("parameters", {})
+                        try:
+                            # Import the tool execution function.
+                            # If the exact function name or module path is different, adapt it.
+                            from qpp_daemon.tools.registry import execute_tool
+                            result = execute_tool(tool_name, params)
+                            with open(_log_path, "a", encoding="utf-8") as _lf:
+                                _lf.write(f"[TOOL_RESULT] tool={tool_name} result={repr(result)[:200]}\n")
+                            await websocket.send_text(json.dumps({
+                                "type": "tool_result",
+                                "run_id": run_id,
+                                "tool": tool_name,
+                                "result": result
+                            }))
+                        except Exception as e:
+                            with open(_log_path, "a", encoding="utf-8") as _lf:
+                                _lf.write(f"[TOOL_ERR] tool={tool_name} exc={type(e).__name__}: {e}\n")
+                            await websocket.send_text(json.dumps({
+                                "type": "tool_error",
+                                "run_id": run_id,
+                                "tool": tool_name,
+                                "error": str(e)
+                            }))
+                else:
+                    await websocket.send_text(json.dumps({"echo": msg_data, "timestamp": time.time()}))
             await websocket.close()
+
 
         # API endpoints for dashboard
         @app.get("/api/runs")

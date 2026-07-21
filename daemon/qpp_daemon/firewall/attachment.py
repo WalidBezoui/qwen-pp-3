@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from daemon.qpp_daemon.artifacts.store import store_artifact
+from qpp_daemon.artifacts.store import store_artifact
 
 # Default thresholds (configurable via Config or environment)
 DEFAULT_INLINE_CHAR_THRESHOLD = 2000

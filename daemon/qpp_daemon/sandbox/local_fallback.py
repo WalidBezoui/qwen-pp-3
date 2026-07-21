@@ -12,7 +12,19 @@ ALLOWLIST = {
     "typecheck.run": ["python", "-m", "mypy"],
     "build.run": ["python", "-m", "build"],
     "repo.read_file": ["cat"],
+    "repo.list_files": ["ls"],
+    "repo.read_range": ["cat"],
+    "repo.search_text": ["rg"],
     "repo.apply_patch": ["patch"],
+    "git.status": ["git", "status"],
+    "git.diff": ["git", "diff"],
+    "memory.retrieve": ["echo"],
+    "memory.recall": ["echo"],
+    "memory.store": ["echo"],
+    "memory.forget": ["echo"],
+    "approval.request": ["echo"],
+    "artifact.store": ["echo"],
+    "artifact.get": ["echo"],
 }
 
 
@@ -21,7 +33,18 @@ def is_command_approved(command: str, approval_required: bool = True) -> bool:
         return True
     # In a full system, this would check user approval state; here we require approval for execution tools
     # For simplicity, we assume approval is needed for any command that isn't read-only
-    allowed_readonly = {"repo.read_file", "tests.run"}
+    allowed_readonly = {
+        "repo.read_file",
+        "repo.list_files",
+        "repo.read_range",
+        "repo.search_text",
+        "git.status",
+        "git.diff",
+        "memory.retrieve",
+        "memory.recall",
+        "artifact.get",
+        "tests.run",
+    }
     # We return True if it's a known allowlisted command; actual approval check is external
     return any(command.startswith(k) or k in command for k in ALLOWLIST)
 

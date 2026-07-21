@@ -1,0 +1,9 @@
+name: repo.onboard
+version: '1.0.0'
+description: Onboard onto a new repository and map out its architecture.
+prompt: |
+  Analyze the repository layout, dependencies, and core architecture.
+  Provide an onboarding overview for a developer.
+allowed_tools:
+  - repo.read_file
+  - repo.find_files

@@ -1,0 +1,8 @@
+name: docs.update
+version: '1.0.0'
+description: Update documentation and docstrings to match code changes.
+prompt: |
+  Review recent changes and update README, docs, and docstrings accurately.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch

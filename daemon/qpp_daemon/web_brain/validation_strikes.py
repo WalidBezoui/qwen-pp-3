@@ -1,7 +1,7 @@
 """Task-turn validation and strike counter."""
 from __future__ import annotations
 
-from daemon.qpp_daemon.config import load_config
+from qpp_daemon.config import load_config
 
 
 class ValidationStrikeCounter:

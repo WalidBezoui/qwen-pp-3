@@ -11,19 +11,23 @@ from daemon.qpp_daemon.config import load_config
 @pytest.fixture
 def client():
     # Monkeypatch singleton lock and auth middleware for tests
-    from daemon.qpp_daemon import singleton as singleton_mod
-    original_acquire = singleton_mod.SingletonLock.acquire
-    singleton_mod.SingletonLock.acquire = lambda self: True
-    singleton_mod.SingletonLock.release = lambda self: None
-    import fcntl, os
+    import qpp_daemon.singleton as s1
+    from daemon.qpp_daemon import singleton as s2
+    s1.SingletonLock.acquire = lambda self: True
+    s1.SingletonLock.release = lambda self: None
+    s2.SingletonLock.acquire = lambda self: True
+    s2.SingletonLock.release = lambda self: None
+    import os, sys
     try:
-        if singleton_mod.LOCK_FILE.exists():
-            fd = os.open(str(singleton_mod.LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
-            singleton_mod.LOCK_FILE.unlink(missing_ok=True)
+        if sys.platform != "win32":
+            import fcntl
+            if hasattr(s1, "DEFAULT_LOCK_PATH") and s1.DEFAULT_LOCK_PATH.exists():
+                fd = os.open(str(s1.DEFAULT_LOCK_PATH), os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+                s1.DEFAULT_LOCK_PATH.unlink(missing_ok=True)
     except Exception:
         pass
     # Initialize database tables for dashboard endpoints
@@ -40,12 +44,13 @@ def client():
     conn.commit()
     conn.close()
     # Monkeypatch auth middleware to allow all requests for dashboard tests
-    from daemon.qpp_daemon.auth import AuthMiddleware
-    original_dispatch = AuthMiddleware.dispatch
+    import qpp_daemon.auth as a1
+    from daemon.qpp_daemon import auth as a2
     async def allow_all(self, request, call_next):
         # Skip auth for health/version; allow everything else
         return await call_next(request)
-    AuthMiddleware.dispatch = allow_all
+    a1.AuthMiddleware.dispatch = allow_all
+    a2.AuthMiddleware.dispatch = allow_all
     app = ServerApp().build_app()
     from fastapi.testclient import TestClient
     return TestClient(app)

@@ -5,8 +5,8 @@ import json
 import re
 from typing import Optional, Any
 
-from daemon.qpp_daemon.config import load_config
-from daemon.qpp_daemon.state_machine import State
+from qpp_daemon.config import load_config
+from qpp_daemon.state_machine import State
 
 
 class ParseError(Exception):
@@ -49,71 +49,138 @@ class ParserStrategies:
     """Multiple parser strategies for tool-call extraction."""
 
     @staticmethod
+    def clean_unicode_whitespace(text: str) -> str:
+        if not isinstance(text, str):
+            return ""
+        return (
+            text.replace("\xa0", " ")
+            .replace("\u00a0", " ")
+            .replace("\u200b", "")
+            .replace("\u200c", "")
+            .replace("\u200d", "")
+            .replace("\ufeff", "")
+        )
+
+    @staticmethod
+    def strip_ab_comparison(text: str) -> str:
+        if not isinstance(text, str):
+            return ""
+        text = ParserStrategies.clean_unicode_whitespace(text)
+        if "Response 1" in text and ("Response 2" in text or "I prefer this response" in text or "Which response do you prefer" in text):
+            m = re.search(r'Response\s*1\s*(.*?)(?:I\s*prefer\s*this\s*response|Response\s*2|$)', text, re.DOTALL | re.IGNORECASE)
+            if m:
+                extracted = m.group(1).strip()
+                extracted = re.sub(r'Thinking\s*(?:completed|process)(?:\s*>)?\s*', '', extracted, flags=re.IGNORECASE).strip()
+                if extracted:
+                    return extracted
+        return text
+
+    @staticmethod
+    def clean_line_numbers(text: str) -> str:
+        text = ParserStrategies.strip_ab_comparison(text)
+        lines = text.splitlines()
+        cleaned = []
+        for line in lines:
+            subbed = re.sub(r'^\s*\d+\s*(?=[{"}\]a-zA-Z_`0-9-]+)', '', line)
+            subbed = re.sub(r'^\s*\d+\s*$', '', subbed)
+            subbed = re.sub(r'^(?:json|javascript|python|bash|qpp)\s*$', '', subbed, flags=re.IGNORECASE)
+            if subbed.strip():
+                cleaned.append(subbed)
+        joined = "\n".join(cleaned)
+        joined = re.sub(r'^\s*\d+(?=\{)', '', joined)
+        joined = re.sub(r'^\s*\d+(?=```)', '', joined)
+        return joined.strip()
+
+    @staticmethod
+    def extract_balanced_json_objects(text: str) -> list[str]:
+        objects = []
+        start_idx = -1
+        brace_count = 0
+        in_string = False
+        escape = False
+        for i, char in enumerate(text):
+            if char == '"' and not escape:
+                in_string = not in_string
+            elif char == '\\' and not escape:
+                escape = True
+                continue
+            escape = False
+
+            if not in_string:
+                if char == '{':
+                    if brace_count == 0:
+                        start_idx = i
+                    brace_count += 1
+                elif char == '}':
+                    if brace_count > 0:
+                        brace_count -= 1
+                        if brace_count == 0 and start_idx != -1:
+                            objects.append(text[start_idx : i + 1])
+                            start_idx = -1
+        return objects
+
+    @staticmethod
     def strict_nonce_tagged_json(text: str) -> Optional[dict[str, Any]]:
-        # Look for a JSON block tagged with nonce
-        pattern = r'\{"nonce"\s*:\s*"([^"]+)".*?\}'
-        match = re.search(pattern, text, re.DOTALL)
-        if not match:
-            return None
-        try:
-            return json.loads(text[match.start():match.end()])
-        except json.JSONDecodeError:
-            return None
+        clean_text = ParserStrategies.clean_line_numbers(text)
+        for snippet in ParserStrategies.extract_balanced_json_objects(clean_text):
+            snippet = ParserStrategies.clean_unicode_whitespace(snippet)
+            try:
+                data = json.loads(snippet)
+                if isinstance(data, dict) and ("tool" in data or "nonce" in data):
+                    return data
+            except json.JSONDecodeError:
+                continue
+        return None
 
     @staticmethod
     def fenced_json_tool(text: str) -> Optional[dict[str, Any]]:
-        # Look for ```json block with tool key
-        match = re.search(r"```json\s*(.*?)\s*```", text, re.DOTALL)
-        if match:
-            try:
-                data = json.loads(match.group(1))
-                if "tool" in data:
-                    return data
-            except json.JSONDecodeError:
-                pass
-        # Try ```qpp
-        match = re.search(r"```qpp\s*(.*?)\s*```", text, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(1))
-            except json.JSONDecodeError:
-                pass
+        clean_text = ParserStrategies.clean_line_numbers(text)
+        for match in re.finditer(r"```(?:json|qpp)?\s*(.*?)\s*```", clean_text, re.DOTALL | re.IGNORECASE):
+            snippet = match.group(1).strip()
+            snippet_clean = ParserStrategies.clean_line_numbers(snippet)
+            for obj_snippet in ParserStrategies.extract_balanced_json_objects(snippet_clean):
+                obj_snippet = ParserStrategies.clean_unicode_whitespace(obj_snippet)
+                try:
+                    data = json.loads(obj_snippet)
+                    if isinstance(data, dict) and ("tool" in data or "nonce" in data):
+                        return data
+                except json.JSONDecodeError:
+                    continue
         return None
 
     @staticmethod
     def json_repair(text: str) -> Optional[dict[str, Any]]:
-        # Try to find any JSON object in text and repair
-        # Find the first { and last }
-        start = text.find("{")
-        end = text.rfind("}")
-        if start == -1 or end == -1 or end <= start:
-            return None
-        snippet = text[start:end + 1]
-        try:
-            return json.loads(snippet)
-        except json.JSONDecodeError:
-            # Basic repair: fix missing quotes on keys
-            repaired = re.sub(r"([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)", r"\1\"\2\"\3", snippet)
+        clean_text = ParserStrategies.clean_line_numbers(text)
+        for snippet in ParserStrategies.extract_balanced_json_objects(clean_text):
+            snippet = ParserStrategies.clean_unicode_whitespace(snippet)
             try:
-                return json.loads(repaired)
+                data = json.loads(snippet)
+                if isinstance(data, dict) and ("tool" in data or "nonce" in data):
+                    return data
             except json.JSONDecodeError:
-                return None
+                repaired = re.sub(r"([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)", r"\1\"\2\"\3", snippet)
+                repaired = re.sub(r",\s*}", "}", repaired)
+                try:
+                    data = json.loads(repaired)
+                    if isinstance(data, dict) and ("tool" in data or "nonce" in data):
+                        return data
+                except json.JSONDecodeError:
+                    pass
+        return None
 
     @classmethod
     def parse(cls, text: str, expected_nonce: Optional[str] = None) -> dict[str, Any]:
-        # Try strict first
+        text = cls.strip_ab_comparison(text)
         result = cls.strict_nonce_tagged_json(text)
         if result is not None:
             if expected_nonce and result.get("nonce") != expected_nonce:
                 raise NonceError(f"Expected nonce {expected_nonce}, got {result.get('nonce')}")
             return result
-        # Try fenced
         result = cls.fenced_json_tool(text)
         if result is not None:
             if expected_nonce and result.get("nonce") != expected_nonce:
                 raise NonceError(f"Expected nonce {expected_nonce}, got {result.get('nonce')}")
             return result
-        # Try repair
         result = cls.json_repair(text)
         if result is not None:
             if expected_nonce and result.get("nonce") != expected_nonce:

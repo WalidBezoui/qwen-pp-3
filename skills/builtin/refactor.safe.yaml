@@ -1,0 +1,10 @@
+name: refactor.safe
+version: '1.0.0'
+description: Perform safe, behavior-preserving refactoring.
+prompt: |
+  Refactor the target code to improve clarity, performance, and structure while preserving exact behavior.
+  Ensure tests pass before and after.
+allowed_tools:
+  - repo.read_file
+  - repo.apply_patch
+  - tests.run

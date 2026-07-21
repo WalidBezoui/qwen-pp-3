@@ -4,23 +4,65 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from daemon.qpp_daemon.memory.model import MemoryEntry, MEMORY_DB_PATH, init_memory_db
+from qpp_daemon.memory.model import MemoryEntry, MEMORY_DB_PATH, init_memory_db
 
 
 def retrieve(keyword: str, scope_filter: str = "global", max_results: int = 5, max_chars: int = 2000) -> list[MemoryEntry]:
     init_memory_db()
     conn = sqlite3.connect(str(MEMORY_DB_PATH))
-    # FTS search on title, content, tags, entry_type, scope
-    rows = conn.execute(
-        """SELECT me.id, me.entry_type, me.scope, me.title, me.content, me.confidence,
-           me.source, me.tags, me.pinned, me.created_at, me.last_used_at, me.expires_at, me.content_hash
-           FROM memory_fts fts
-           JOIN memory_entries me ON me.id = fts.rowid
-           WHERE memory_fts MATCH ? AND (me.scope = ? OR ? = 'global')
-           ORDER BY rank
-           LIMIT ?""",
-        (keyword, scope_filter, scope_filter, max_results),
-    ).fetchall()
+    rows = []
+
+    keyword_clean = (keyword or "").strip()
+    if not keyword_clean or keyword_clean == "*":
+        # Empty query or wildcard -> return recent/pinned entries
+        rows = conn.execute(
+            """SELECT me.id, me.entry_type, me.scope, me.title, me.content, me.confidence,
+               me.source, me.tags, me.pinned, me.created_at, me.last_used_at, me.expires_at, me.content_hash
+               FROM memory_entries me
+               WHERE (me.scope = ? OR ? = 'global')
+               ORDER BY me.pinned DESC, me.id DESC
+               LIMIT ?""",
+            (scope_filter, scope_filter, max_results),
+        ).fetchall()
+    else:
+        # Try FTS5 match
+        try:
+            rows = conn.execute(
+                """SELECT me.id, me.entry_type, me.scope, me.title, me.content, me.confidence,
+                   me.source, me.tags, me.pinned, me.created_at, me.last_used_at, me.expires_at, me.content_hash
+                   FROM memory_fts fts
+                   JOIN memory_entries me ON me.id = fts.rowid
+                   WHERE memory_fts MATCH ? AND (me.scope = ? OR ? = 'global')
+                   ORDER BY rank
+                   LIMIT ?""",
+                (keyword_clean, scope_filter, scope_filter, max_results),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            # Try FTS5 phrase search with quotes if raw syntax failed
+            safe_keyword = '"' + keyword_clean.replace('"', '""') + '"'
+            try:
+                rows = conn.execute(
+                    """SELECT me.id, me.entry_type, me.scope, me.title, me.content, me.confidence,
+                       me.source, me.tags, me.pinned, me.created_at, me.last_used_at, me.expires_at, me.content_hash
+                       FROM memory_fts fts
+                       JOIN memory_entries me ON me.id = fts.rowid
+                       WHERE memory_fts MATCH ? AND (me.scope = ? OR ? = 'global')
+                       ORDER BY rank
+                       LIMIT ?""",
+                    (safe_keyword, scope_filter, scope_filter, max_results),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                # Fallback to LIKE query if FTS5 syntax still fails
+                like_pattern = f"%{keyword_clean}%"
+                rows = conn.execute(
+                    """SELECT me.id, me.entry_type, me.scope, me.title, me.content, me.confidence,
+                       me.source, me.tags, me.pinned, me.created_at, me.last_used_at, me.expires_at, me.content_hash
+                       FROM memory_entries me
+                       WHERE (me.title LIKE ? OR me.content LIKE ? OR me.tags LIKE ?) AND (me.scope = ? OR ? = 'global')
+                       ORDER BY me.pinned DESC, me.id DESC
+                       LIMIT ?""",
+                    (like_pattern, like_pattern, like_pattern, scope_filter, scope_filter, max_results),
+                ).fetchall()
     conn.close()
     results = []
     total_chars = 0

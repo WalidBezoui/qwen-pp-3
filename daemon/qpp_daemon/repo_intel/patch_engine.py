@@ -51,19 +51,18 @@ def apply_patch(
     workspace = get_workspace_path()
     target = file_path
     # Resolve relative paths against workspace if needed, but tests pass absolute paths
-    # Ensure workspace isolation
+    # Check workspace isolation: target must be inside workspace
+    try:
+        target.resolve().relative_to(workspace.resolve())
+    except (ValueError, RuntimeError):
+        return {"status": "rejected", "reason": "outside_workspace"}
+
     if not target.exists():
         return {"status": "rejected", "reason": "file_not_found"}
 
     current_hash = compute_hash(target)
     if base_hash is not None and current_hash != base_hash:
         return {"status": "conflict", "current_hash": current_hash, "expected_hash": base_hash}
-
-    # Check workspace isolation: target must be inside workspace
-    try:
-        target.resolve().relative_to(workspace.resolve())
-    except ValueError:
-        return {"status": "rejected", "reason": "outside_workspace"}
 
     # For binary patches, reject
     original_bytes = target.read_bytes()
@@ -86,7 +85,7 @@ def apply_patch(
     # Store diff artifact
     new_hash = compute_hash(target)
     diff_content = f"--- original ({current_hash})\n+++ patched ({new_hash})\n{patch_text}"
-    from daemon.qpp_daemon.artifacts.store import store_artifact
+    from qpp_daemon.artifacts.store import store_artifact
     artifact_hash = store_artifact(
         diff_content.encode("utf-8"),
         {"type": "diff", "file": str(target.name), "base_hash": current_hash, "new_hash": new_hash},

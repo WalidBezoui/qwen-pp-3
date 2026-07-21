@@ -1,0 +1,8 @@
+name: review.diff
+version: '1.0.0'
+description: Review code diffs for potential bugs and style violations.
+prompt: |
+  Review the provided diff or pull request changes.
+  Identify potential defects, security issues, and style inconsistencies.
+allowed_tools:
+  - repo.read_file

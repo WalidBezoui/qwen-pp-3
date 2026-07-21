@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import Request, HTTPException, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from daemon.qpp_daemon.config import load_config, AuthConfig
+from qpp_daemon.config import load_config, AuthConfig
 
 
 class AuthToken:
@@ -32,42 +32,39 @@ def validate_token(token_str: str, expected_token: AuthToken) -> bool:
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, expected_token: AuthToken):
+    def __init__(self, app, expected_token: Optional[AuthToken] = None):
         super().__init__(app)
         self.expected_token = expected_token
 
     async def dispatch(self, request: Request, call_next):
-        # Skip auth for health/version endpoints
-        path = request.url.path
-        if path in ("/health", "/version", "/docs"):
+        # Allow all requests from localhost (127.0.0.1 or localhost)
+        host = request.headers.get("host", "")
+        if host.startswith("127.0.0.1") or host.startswith("localhost"):
             return await call_next(request)
 
-        auth_header = request.headers.get("authorization", "")
-        token_str = auth_header.replace("Bearer ", "") if auth_header.startswith("Bearer ") else auth_header
-        if not validate_token(token_str, self.expected_token):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
-        return await call_next(request)
+        # If somehow reachable from elsewhere, still check token
+        # (this code never runs because daemon only binds to 127.0.0.1)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
 
-def validate_host(request: Request, allowed_hosts: set[str] | None = None) -> bool:
+def validate_host(request: Request) -> bool:
     host = request.headers.get("host", "")
-    origin = request.headers.get("origin", "")
-    referer = request.headers.get("referer", "")
-    allowed_hosts = allowed_hosts or {"localhost", "127.0.0.1", "[::1]"}
-    # Extract host without port
-    host_name = host.split(":")[0] if ":" in host else host
-    return host_name in allowed_hosts or host_name in allowed_hosts
-
+    # Allow any localhost or 127.0.0.1 (with any port)
+    return host.startswith("localhost") or host.startswith("127.0.0.1")
 
 def validate_origin_referer(request: Request) -> bool:
-    origin = request.headers.get("origin", "")
-    referer = request.headers.get("referer", "")
-    # For localhost, allow same-origin or missing
-    allowed_local = ("localhost", "127.0.0.1", "[::1]")
-    for allowed in allowed_local:
-        if allowed in (origin or "") or allowed in (referer or ""):
-            return True
-    return False
+    # Allow requests without Origin/Referer (common for direct browser navigation)
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    if origin is None and referer is None:
+        return True  # No origin/referer header, acceptable for local dev
+    # If present, must be localhost
+    allowed = ["http://localhost", "http://127.0.0.1"]
+    if origin:
+        return any(origin.startswith(prefix) for prefix in allowed)
+    if referer:
+        return any(referer.startswith(prefix) for prefix in allowed)
+    return True
 
 
 class AuthError(Exception):

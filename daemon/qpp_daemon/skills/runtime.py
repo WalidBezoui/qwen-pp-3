@@ -1,7 +1,7 @@
 """Skills runtime: budget enforcement, allowed_tools, selection UI."""
 from __future__ import annotations
 
-from daemon.qpp_daemon.skills.manifest import SkillManifest, SkillManifestError
+from qpp_daemon.skills.manifest import SkillManifest, SkillManifestError
 
 
 class SkillDisallowedToolError(SkillManifestError):

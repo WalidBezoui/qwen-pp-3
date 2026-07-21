@@ -10,16 +10,16 @@ from typing import Optional
 from fastapi import Request, status
 from fastapi.responses import JSONResponse, HTMLResponse
 
-from daemon.qpp_daemon.auth import AuthToken, generate_token
-from daemon.qpp_daemon.config import load_config
-from daemon.qpp_daemon.memory.store import retrieve, forget, init_memory_db
-from daemon.qpp_daemon.memory.search import retrieve as memory_retrieve
-from daemon.qpp_daemon.memory.endpoints import list_entries, search_entries, view_entry, edit_entry, pin_entry, forget_entry, export_memory
-from daemon.qpp_daemon.artifacts.store import get_artifact
-from daemon.qpp_daemon.db.session import SessionLocal
-from daemon.qpp_daemon.db.models import init_engine
-from daemon.qpp_daemon.storage import DEFAULT_STORAGE_DIR
-from daemon.qpp_daemon.firewall.redaction_hook import build_placeholder, redact_text
+from qpp_daemon.auth import AuthToken, generate_token
+from qpp_daemon.config import load_config
+from qpp_daemon.memory.store import retrieve, forget, init_memory_db
+from qpp_daemon.memory.search import retrieve as memory_retrieve
+from qpp_daemon.memory.endpoints import list_entries, search_entries, view_entry, edit_entry, pin_entry, forget_entry, export_memory
+from qpp_daemon.artifacts.store import get_artifact
+from qpp_daemon.db.session import SessionLocal
+from qpp_daemon.db.models import init_engine
+from qpp_daemon.storage import DEFAULT_STORAGE_DIR
+from qpp_daemon.firewall.redaction_hook import build_placeholder, redact_text
 
 
 def get_db_path() -> Path:
@@ -161,7 +161,7 @@ def memory_export_json() -> list[dict]:
 
 
 def get_skills_list() -> list[dict]:
-    from daemon.qpp_daemon.skills.manifest import load_builtin_skills, get_skill_by_name
+    from qpp_daemon.skills.manifest import load_builtin_skills, get_skill_by_name
     skills = load_builtin_skills()
     return [{"name": s.name, "version": s.version, "description": s.description, "risk_level": s.risk_level, "allowed_tools": s.allowed_tools} for s in skills]
 

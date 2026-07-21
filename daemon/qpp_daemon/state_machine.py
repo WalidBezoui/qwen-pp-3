@@ -140,11 +140,12 @@ HEARTBEAT_LOSS_MAP: dict[State, State] = {
 
 def validate_transition(from_state: State, to_state: State, reason: Optional[str] = None) -> bool:
     key = (from_state, to_state)
-    allowed = TRANSITION_TABLE.get(key)
+    if key in TRANSITION_TABLE:
+        if reason is not None and TRANSITION_TABLE[key] is not None and TRANSITION_TABLE[key] != reason:
+            return False
+        return True
     # Allow implicit heartbeat loss transitions
     if from_state in HEARTBEAT_LOSS_MAP and to_state == HEARTBEAT_LOSS_MAP[from_state]:
-        return True
-    if allowed is not None:
         return True
     return False
 

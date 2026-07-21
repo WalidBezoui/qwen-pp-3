@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import json
 
-from daemon.qpp_daemon.memory.model import MemoryEntry, init_memory_db, MEMORY_DB_PATH
-from daemon.qpp_daemon.memory.store import store
-from daemon.qpp_daemon.memory.secret_scan import contains_secrets
+from qpp_daemon.memory.model import MemoryEntry, init_memory_db, MEMORY_DB_PATH
+from qpp_daemon.memory.store import store
+from qpp_daemon.memory.secret_scan import contains_secrets
 
 
 def export_memory_json() -> str:

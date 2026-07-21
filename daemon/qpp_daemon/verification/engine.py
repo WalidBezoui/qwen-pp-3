@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from daemon.qpp_daemon.config.project import ProjectConfig, ProjectConfigError
-from daemon.qpp_daemon.artifacts.store import store_artifact, get_artifact
-from daemon.qpp_daemon.sandbox.detector import is_sandbox_available
+from qpp_daemon.config.project import ProjectConfig, ProjectConfigError
+from qpp_daemon.artifacts.store import store_artifact, get_artifact
+from qpp_daemon.sandbox.detector import is_sandbox_available
 
 
 @dataclass
@@ -122,7 +122,15 @@ class VerificationEngine:
         workspace_path.mkdir(parents=True, exist_ok=True)
 
         # Build command
-        cmd = ["/bin/sh", "-c", f"cd '{workspace_path}' && {command_str} {' '.join(str(a) for a in args)}"]
+        import sys
+        full_cmd_str = f"{command_str} {' '.join(str(a) for a in args)}".strip()
+        if sys.platform == "win32":
+            cmd = ["cmd.exe", "/c", f"cd /d \"{workspace_path}\" && {full_cmd_str}"]
+            pex = None
+        else:
+            cmd = ["/bin/sh", "-c", f"cd '{workspace_path}' && {full_cmd_str}"]
+            pex = lambda: os.setsid() if hasattr(os, "setsid") else None
+
         if sandbox_enabled:
             # Requirement 8: run inside sandbox when available
             # Minimal sandbox wrapper using restricted env and no network
@@ -138,7 +146,7 @@ class VerificationEngine:
                     timeout=300,
                     cwd=str(workspace_path),
                     env=env,
-                    preexec_fn=lambda: os.setsid(),
+                    preexec_fn=pex,
                 )
                 duration = time.time() - start
                 stdout_text = proc.stdout or ""
