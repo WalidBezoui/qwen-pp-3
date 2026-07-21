@@ -1,0 +1,12 @@
+# Qwen-PP Project Config v1.7
+workspace: "."
+commands:
+  tests.run: "python -m pytest daemon/tests/test_patch_engine.py -v"
+  lint.run: "python -m ruff check daemon/"
+  typecheck.run: "python -m mypy daemon/"
+  build.run: "python -m build ."
+sandbox:
+  enabled: false
+local_fallback:
+  enabled: false
+  require_approval: true

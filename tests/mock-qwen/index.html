@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mock Qwen Web</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; padding: 2rem; }
+    .container { max-width: 800px; margin: 0 auto; }
+    textarea { width: 100%; height: 100px; background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 0.75rem; font-size: 1rem; }
+    button { padding: 0.5rem 1rem; border: none; border-radius: 6px; background: #238636; color: #fff; cursor: pointer; margin-top: 0.5rem; }
+    .message { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 1rem; margin-top: 1rem; }
+    .login-wall { background: #21262d; border-left: 4px solid #f85149; padding: 1rem; border-radius: 4px; margin-top: 1rem; }
+    .challenge-banner { background: #21262d; border-left: 4px solid #f9a03f; padding: 1rem; border-radius: 4px; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Mock Qwen Web</h1>
+    <textarea id="chat-input" data-testid="chat-input" aria-label="Type a message" placeholder="Type a message..."></textarea>
+    <button id="send-button" aria-label="Send">Send</button>
+    <button id="stop-button" aria-label="Stop generating" style="display:none;">Stop</button>
+    <button id="copy-button" aria-label="Copy">Copy</button>
+    <div id="messages" class="message-container"></div>
+    <div id="login-wall" class="login-wall" style="display:none;">Please log in to continue.</div>
+    <div id="challenge-banner" class="challenge-banner" style="display:none;">Challenge: verify you are human.</div>
+  </div>
+  <script>
+    const input = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("send-button");
+    const stopBtn = document.getElementById("stop-button");
+    const copyBtn = document.getElementById("copy-button");
+    const messages = document.getElementById("messages");
+    const loginWall = document.getElementById("login-wall");
+    const challenge = document.getElementById("challenge-banner");
+
+    sendBtn.addEventListener("click", () => {
+      const text = input.value;
+      if (!text) return;
+      const msg = document.createElement("div");
+      msg.className = "message";
+      msg.textContent = text;
+      messages.appendChild(msg);
+      input.value = "";
+      sendBtn.style.display = "none";
+      stopBtn.style.display = "inline-block";
+      // Simulate streaming
+      setTimeout(() => {
+        const response = document.createElement("div");
+        response.className = "message response-container";
+        response.innerHTML = '<pre>Mock response to prompt.</pre>';
+        messages.appendChild(response);
+        stopBtn.style.display = "none";
+        sendBtn.style.display = "inline-block";
+      }, 2000);
+    });
+
+    stopBtn.addEventListener("click", () => {
+      stopBtn.style.display = "none";
+      sendBtn.style.display = "inline-block";
+    });
+
+    copyBtn.addEventListener("click", () => {
+      const lastMsg = messages.querySelector(".message:last-child");
+      if (lastMsg) navigator.clipboard.writeText(lastMsg.textContent || "");
+    });
+  </script>
+</body>
+</html>

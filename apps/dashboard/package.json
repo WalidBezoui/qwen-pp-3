@@ -1,0 +1,24 @@
+{
+  "name": "qwen-pp-dashboard",
+  "version": "1.7.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "echo 'No tests yet'",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write src"
+  },
+  "dependencies": {
+    "react": "^18.2",
+    "react-dom": "^18.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.4",
+    "vite": "^5",
+    "eslint": "^8",
+    "prettier": "^3",
+    "@types/react": "^18.2"
+  }
+}

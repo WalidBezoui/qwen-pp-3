@@ -1,0 +1,2 @@
+commands:
+  tests.run: "echo ok"
