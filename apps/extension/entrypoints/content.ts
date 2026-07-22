@@ -5,6 +5,8 @@ import { getProvider } from "../lib/providers/registry";
 import { adapterFactory } from "../lib/dom-adapter/index";
 import { DomAdapter } from "../lib/dom-adapter/base";
 import { ProviderId } from "../lib/providers/types";
+import { renderMarkdownToHtml } from "../lib/ui/markdown_renderer";
+import { renderStepperView, PlanData } from "../lib/ui/stepper_view";
 
 export default defineContentScript({
   matches: ['https://chat.qwen.ai/*', 'https://chat.deepseek.com/*', 'https://www.chat.deepseek.com/*'],
@@ -461,6 +463,8 @@ export default defineContentScript({
             </div>
           </div>
 
+          <div id="qpp-overlay-stepper" style="margin-bottom: 1.5rem;"></div>
+
           <div style="margin-bottom: 1.5rem;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
               <h3 style="margin: 0; font-size: 1.1rem; color: #ddd;">Last Tool Call & Result</h3>
@@ -836,6 +840,22 @@ export default defineContentScript({
           mismatchOverlay.style.display = "block";
           mismatchOverlay.textContent = `Provider mismatch: ${payload.expected_provider} vs ${payload.attempted_provider}. Explicit rebind required.`;
         }
+      } else if (payload.type === "plan_update" || (payload.type === "run_created" && payload.plan)) {
+        const stepperEl = getEl("qpp-overlay-stepper");
+        if (stepperEl && payload.plan) {
+          stepperEl.innerHTML = renderStepperView(payload.plan);
+          const proceedBtn = getEl("qpp-proceed-plan-btn");
+          if (proceedBtn) {
+            proceedBtn.addEventListener("click", () => {
+              if (isContextValid()) {
+                logAuditEvent("PROCEED_CLICKED", `User clicked Proceed for run ${currentRunId}`);
+                safeRuntimeSendMessage({ type: "proceed_plan", runId: currentRunId });
+                (proceedBtn as HTMLButtonElement).disabled = true;
+                proceedBtn.textContent = "▶ Proceeding...";
+              }
+            });
+          }
+        }
       } else if (payload.type === "rebind_ok") {
         providerMismatchDetected = null;
         currentProvider = payload.provider as ProviderId;
@@ -847,7 +867,8 @@ export default defineContentScript({
         updateStatusUI("TOOL_EXECUTING");
         const lastToolEl = getEl("qpp-overlay-last-tool");
         if (lastToolEl) {
-          lastToolEl.textContent = `Parsed Response (provider=${providerFromPayload}):\n` + JSON.stringify(payload.parsed, null, 2);
+          const rawParsed = JSON.stringify(payload.parsed, null, 2);
+          lastToolEl.innerHTML = renderMarkdownToHtml(`### Parsed Tool Execution (${providerFromPayload})\n\`\`\`json\n${rawParsed}\n\`\`\``);
         }
         if (payload.turn !== undefined) {
           updateTurnUI(payload.turn, payload.budget ?? budgetCount);
@@ -856,7 +877,7 @@ export default defineContentScript({
         updateStatusUI("ERROR");
         const lastToolEl = getEl("qpp-overlay-last-tool");
         if (lastToolEl) {
-          lastToolEl.textContent = `Parse Error (provider=${providerFromPayload}):\n` + payload.error;
+          lastToolEl.innerHTML = renderMarkdownToHtml(`> [!WARNING]\n> **Parse Error (${providerFromPayload}):** ${payload.error}`);
         }
         consecutiveParseErrors++;
         if (consecutiveParseErrors >= 2) {
@@ -872,7 +893,7 @@ export default defineContentScript({
         const toolName = payload.tool_name ?? payload.tool ?? "tool";
         const lastToolEl = getEl("qpp-overlay-last-tool");
         if (lastToolEl) {
-          lastToolEl.textContent = `Tool Result (${toolName}, provider=${providerFromPayload}):\n` + content;
+          lastToolEl.innerHTML = renderMarkdownToHtml(`### Tool Result: \`${toolName}\` (${providerFromPayload})\n${content}`);
         }
         if (payload.turn !== undefined) {
           updateTurnUI(payload.turn, payload.budget ?? budgetCount);
@@ -907,7 +928,7 @@ export default defineContentScript({
         const toolName = payload.tool_name ?? payload.tool ?? "tool";
         const lastToolEl = getEl("qpp-overlay-last-tool");
         if (lastToolEl) {
-          lastToolEl.textContent = `Tool Error (${toolName}, provider=${providerFromPayload}):\n` + (payload.error ?? JSON.stringify(payload, null, 2));
+          lastToolEl.innerHTML = renderMarkdownToHtml(`> [!WARNING]\n> **Tool Error (\`${toolName}\`, ${providerFromPayload}):** ${payload.error ?? JSON.stringify(payload, null, 2)}`);
         }
         if (/budget/i.test(payload.error ?? "") || /approval|timeout|policy/i.test(payload.error ?? "")) {
           stopAutoSend(payload.error ?? "Policy or budget condition triggered");
@@ -940,7 +961,7 @@ export default defineContentScript({
         const lastToolEl = getEl("qpp-overlay-last-tool");
         if (lastToolEl) {
           const cleaned = (adapter as any).stripProviderWrapper ? (adapter as any).stripProviderWrapper(payload.text ?? "") : (payload.text ?? "");
-          lastToolEl.textContent = `Final Answer (provider=${providerFromPayload}):\n` + cleaned;
+          lastToolEl.innerHTML = renderMarkdownToHtml(`### Final Answer (${providerFromPayload})\n${cleaned}`);
         }
         autoSendActiveForRun = false;
         if (autoSendTimer) { clearTimeout(autoSendTimer); autoSendTimer = null; }

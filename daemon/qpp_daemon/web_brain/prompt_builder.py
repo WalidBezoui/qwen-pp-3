@@ -14,12 +14,16 @@ def build_prompt(
     memory_items: list[str] = None,
     available_tools: list[str] = None,
     provider_id: str = "qwen",
+    plan_context: str = "",
 ) -> dict[str, str]:
+    if not available_tools:
+        from qpp_daemon.tools.registry import get_default_tools_catalog
+        available_tools = get_default_tools_catalog()
     nonce = generate_nonce()
     provider = get_provider(provider_id or "qwen")
     preamble = build_preamble(run_id, nonce, task, PROTOCOL_VERSION, provider=provider.id)
     memory_text = "\n".join(memory_items or [])
-    tools_text = "\n".join(f"- {t}" for t in (available_tools or []))
+    tools_text = "\n".join(f"- {t}" for t in available_tools)
     context = {
         "task": task,
         "project_context": task,
@@ -33,7 +37,12 @@ def build_prompt(
     json_instr = provider.get_json_instruction()
     thinking_handling = provider.get_thinking_instruction()
     ack_instr = provider.prompt_quirks.ack_instruction
-    footer_safety = provider.get_safety_footer()
+    decisive_rules = (
+        "DECISIVE AGENT EXECUTION RULES:\n"
+        "- NEVER ask passive conversational filler questions (e.g. 'Would you like me to read file X next?' or 'To analyze further I need...').\n"
+        "- BE DECISIVE: If information or file content is needed to complete the active step, invoke the appropriate tool (e.g., repo.read_file, repo.list_files, repo.search_text) IMMEDIATELY.\n"
+        "- Format all explanations cleanly using GFM Markdown (headers, code blocks with language tags, tables, callouts) without trailing filler.\n"
+    )
 
     prompt_text = (
         f"{preamble}\n"
@@ -41,6 +50,8 @@ def build_prompt(
         f"{json_instr}\n"
         f"{thinking_handling}\n"
         f"{ack_instr}\n"
+        f"{decisive_rules}\n"
+        f"{plan_section}"
         f"{interpolated_skill}\n"
         f"Memory:\n{memory_text}\n"
         f"Available tools:\n{tools_text}\n"

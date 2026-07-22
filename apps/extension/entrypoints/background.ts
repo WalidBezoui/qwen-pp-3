@@ -182,6 +182,12 @@ export default defineBackground(() => {
       }
     }
 
+    if (msg.type === "proceed_plan") {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "proceed_plan", run_id: msg.runId || msg.run_id }));
+      }
+    }
+
     if (msg.type === "cancel_run") {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "cancel_run", run_id: msg.runId }));

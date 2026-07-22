@@ -270,8 +270,38 @@ TOOL_METADATA: dict[str, dict[str, Any]] = {
     },
 }
 
+DEFAULT_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "repo.read_file": "Read file contents. Parameters: {\"path\": \"relative/or/abs/path\"}",
+    "repo.list_files": "List files in workspace. Parameters: {\"path\": \".\", \"recursive\": true}",
+    "repo.read_range": "Read line range in file. Parameters: {\"path\": \"file.txt\", \"start\": 1, \"end\": 50}",
+    "repo.search_text": "Search pattern in codebase. Parameters: {\"pattern\": \"regex_or_string\", \"path\": \".\"}",
+    "repo.apply_patch": "Apply unified patch to file. Parameters: {\"path\": \"file.py\", \"patch\": \"diff_str\"}",
+    "git.status": "Show git status. Parameters: {}",
+    "git.diff": "Show git diff. Parameters: {\"path\": \"optional_file\"}",
+    "python.exec": "Execute Python script in sandbox. Parameters: {\"code\": \"python_code_str\"}",
+    "shell.run": "Run shell command in sandbox. Parameters: {\"command\": \"shell_cmd_str\"}",
+    "tests.run": "Run project tests. Parameters: {\"args\": [\"pytest_args\"]}",
+    "lint.run": "Run linter checks. Parameters: {\"args\": []}",
+    "build.run": "Run project build step. Parameters: {\"args\": []}",
+    "typecheck.run": "Run type checker. Parameters: {\"args\": []}",
+    "memory.retrieve": "Search stored memories. Parameters: {\"keyword\": \"query\", \"scope\": \"global\"}",
+    "memory.store": "Store a memory entry. Parameters: {\"title\": \"t\", \"content\": \"c\", \"entry_type\": \"fact\"}",
+    "memory.forget": "Delete stored memory entry. Parameters: {\"id\": 1}",
+    "artifact.store": "Store an artifact. Parameters: {\"content\": \"data\", \"metadata\": {}}",
+    "artifact.get": "Retrieve artifact by hash. Parameters: {\"hash\": \"hash_str\"}",
+}
+
+
+def get_default_tools_catalog() -> list[str]:
+    catalog = []
+    for tool_name, meta in TOOL_METADATA.items():
+        desc = DEFAULT_TOOL_DESCRIPTIONS.get(tool_name, meta.get("description", ""))
+        catalog.append(f"{tool_name}: {desc}")
+    return catalog
+
 
 def execute_tool(tool_name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+
     params = params or {}
 
     if tool_name == "repo.read_file":

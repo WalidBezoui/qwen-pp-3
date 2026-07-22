@@ -167,25 +167,23 @@ class ServerApp:
                     run_id = str(uuid4())
                     nonce = sec.token_hex(16)
                     task = msg.get("task") or msg.get("prompt") or "No task"
-                    try:
-                        from qpp_daemon.web_brain.prompt_builder import build_prompt
-                        prompt_packet = build_prompt(
-                            run_id=run_id,
-                            task=task,
-                            skill_prompt=msg.get("skill_prompt", ""),
-                            memory_items=msg.get("memory_items", []),
-                            available_tools=msg.get("available_tools", None),
-                            provider_id=provider_id,
-                        )
-                        prompt_text = prompt_packet.get("prompt", "")
-                    except Exception as e:
-                        prompt_text = f"[QPP Protocol v{PROTOCOL_VERSION}]\nRun ID: {run_id}\nNonce: {nonce}\nProvider: {provider_id}\nTask: {task}\n---\n"
 
+                    from qpp_daemon.orchestration import generate_initial_plan, PlanExecutor
+                    plan = generate_initial_plan(task, provider_id=provider_id)
+                    executor = PlanExecutor(plan)
+                    # Note: We do not start step 1 until user clicks Proceed!
+                    
                     self.bound_runs[run_id] = {
                         "provider": provider_id,
                         "bound_tab_id": None,
                         "created_at": time.time(),
                         "nonce": nonce,
+                        "executor": executor,
+                        "plan": plan,
+                        "task": task,
+                        "skill_prompt": msg.get("skill_prompt", ""),
+                        "memory_items": msg.get("memory_items", []),
+                        "available_tools": msg.get("available_tools", None),
                     }
 
                     try:
@@ -198,7 +196,7 @@ class ServerApp:
                             run_obj = Run(
                                 run_id=run_id,
                                 session_nonce=nonce,
-                                state="CREATED",
+                                state="AWAITING_PLAN_APPROVAL",
                                 protocol_version=PROTOCOL_VERSION,
                                 provider=provider_id,
                             )
@@ -212,17 +210,56 @@ class ServerApp:
                         "run_id": run_id,
                         "nonce": nonce,
                         "provider": provider_id,
-                        "status": "created",
+                        "status": "awaiting_plan_approval",
                         "protocol_version": PROTOCOL_VERSION,
+                        "plan": plan.to_dict(),
                     }))
                     await asyncio.sleep(0.1)
                     await websocket.send_text(json.dumps({
-                        "type": "inject_prompt",
+                        "type": "plan_update",
                         "run_id": run_id,
-                        "nonce": nonce,
                         "provider": provider_id,
-                        "prompt": prompt_text,
+                        "plan": plan.to_dict(),
                     }))
+
+                elif msg_type == "proceed_plan":
+                    run_id = msg.get("run_id") or msg.get("runId")
+                    bound = self.bound_runs.get(run_id)
+                    if bound and bound.get("executor"):
+                        executor = bound["executor"]
+                        executor.approve_and_start()
+                        provider_id = bound["provider"]
+                        task = bound.get("task", "No task")
+                        
+                        await websocket.send_text(json.dumps({
+                            "type": "plan_update",
+                            "run_id": run_id,
+                            "provider": provider_id,
+                            "plan": executor.plan.to_dict(),
+                        }))
+                        
+                        try:
+                            from qpp_daemon.web_brain.prompt_builder import build_prompt
+                            prompt_packet = build_prompt(
+                                run_id=run_id,
+                                task=task,
+                                skill_prompt=bound.get("skill_prompt", ""),
+                                memory_items=bound.get("memory_items", []),
+                                available_tools=bound.get("available_tools", None),
+                                provider_id=provider_id,
+                                plan_context=executor.build_step_context(),
+                            )
+                            bound["nonce"] = prompt_packet.get("nonce", "")
+                            await asyncio.sleep(0.1)
+                            await websocket.send_text(json.dumps({
+                                "type": "inject_prompt",
+                                "run_id": run_id,
+                                "provider": provider_id,
+                                "prompt": prompt_packet.get("prompt", ""),
+                                "nonce": prompt_packet.get("nonce", ""),
+                            }))
+                        except Exception:
+                            pass
 
                 elif msg_type == "tab_registered":
                     run_id = msg.get("run_id")
@@ -377,8 +414,17 @@ class ServerApp:
                             result = execute_tool(tool_name, params)
                             from pathlib import Path
                             _log_path = Path.home() / ".qwen-pp" / "logs" / "ws_traffic.log"
-                            with open(_log_path, "a", encoding="utf-8") as _lf:
-                                _lf.write(f"[TOOL_RESULT] provider={provider_id} tool={tool_name} result={repr(result)[:200]}\n")
+                            executor = self.bound_runs.get(run_id, {}).get("executor")
+                            plan_context = ""
+                            if executor:
+                                step, is_done = executor.record_step_result(result)
+                                plan_context = executor.build_step_context()
+                                await websocket.send_text(json.dumps({
+                                    "type": "plan_update",
+                                    "run_id": run_id,
+                                    "provider": provider_id,
+                                    "plan": executor.plan.to_dict(),
+                                }))
                             await websocket.send_text(json.dumps({
                                 "type": "tool_result",
                                 "run_id": run_id,
@@ -392,7 +438,10 @@ class ServerApp:
                                     run_id=run_id,
                                     task=f"Tool {tool_name} result: {str(result)[:2000]}",
                                     provider_id=provider_id,
+                                    plan_context=plan_context,
                                 )
+                                if run_id in self.bound_runs:
+                                    self.bound_runs[run_id]["nonce"] = next_prompt_packet.get("nonce", "")
                                 await asyncio.sleep(0.2)
                                 await websocket.send_text(json.dumps({
                                     "type": "inject_prompt",
