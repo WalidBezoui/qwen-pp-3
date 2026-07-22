@@ -145,3 +145,16 @@ def generate_initial_plan(task: str, provider_id: str = "qwen") -> TaskPlan:
         current_step_index=0,
         status="awaiting_approval",
     )
+
+
+def generate_ai_plan(task: str, provider_id: str = "qwen", ai_raw_text: str = "") -> TaskPlan:
+    """Generate a dynamic plan from AI response or fall back to heuristics."""
+    from qpp_daemon.orchestration.machine import parse_ai_plan
+    if ai_raw_text:
+        parsed = parse_ai_plan(ai_raw_text)
+        if parsed:
+            parsed.task = task
+            parsed.provider_id = provider_id
+            parsed.status = "awaiting_approval"
+            return parsed
+    return generate_initial_plan(task, provider_id)
