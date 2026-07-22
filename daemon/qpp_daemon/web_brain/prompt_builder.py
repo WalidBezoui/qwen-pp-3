@@ -44,6 +44,9 @@ def build_prompt(
         "- Format all explanations cleanly using GFM Markdown (headers, code blocks with language tags, tables, callouts) without trailing filler.\n"
     )
 
+    footer_safety = provider.get_safety_footer() if hasattr(provider, "get_safety_footer") else provider.prompt_quirks.footer_safety or "Only use listed tools. Request approval for dangerous actions. Never store secrets."
+    plan_section = f"[ORCHESTRATION PLAN CONTEXT]\n{plan_context}\n---\n" if plan_context else "[ORCHESTRATION PLAN CONTEXT]\nNo active multi-step plan. Proceed with direct execution or request plan generation.\n---\n"
+
     prompt_text = (
         f"{preamble}\n"
         f"{provider_note}\n"

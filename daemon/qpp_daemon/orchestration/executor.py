@@ -88,3 +88,34 @@ class PlanExecutor:
             context_parts.append(f"➜ Active Step {curr.step_id}/{len(self.plan.steps)}: {curr.title} - {curr.description}")
 
         return "\n".join(context_parts)
+
+    def format_step_result(self, step: PlanStep) -> str:
+        """Beautiful visual framing of a completed step."""
+        result_preview = str(step.result)[:500] if step.result else "No result captured"
+        result_preview = result_preview.replace("\n", " ")
+        return (
+            f"### ✅ Step {step.step_id}: {step.title}\n"
+            f"**Status:** Completed | **Retries:** {step.retry_count}\n"
+            f"**Result Preview:** `{result_preview}`\n"
+            f"**Full result:** See execution log or expand details."
+        )
+
+    def format_plan_summary(self) -> str:
+        """Generate a beautiful summary of the entire plan status."""
+        completed = [s for s in self.plan.steps if s.status == "completed"]
+        active = self.get_current_step()
+        total = len(self.plan.steps)
+        done = len(completed)
+        progress = int((done / total) * 100) if total > 0 else 0
+        lines = [
+            f"## 🎯 Pipeline Status: {self.plan.status.upper()}",
+            f"**Plan:** {self.plan.task}",
+            f"**Progress:** {done}/{total} steps ({progress}%)",
+            f"---",
+        ]
+        for s in self.plan.steps:
+            icon = "✅" if s.status == "completed" else "⚡" if s.status == "executing" else "⏳"
+            lines.append(f"{icon} **Step {s.step_id}** — {s.title} (`{s.status}`)")
+        if active:
+            lines.append(f"---\n➡️ **Active:** Step {active.step_id} — {active.title}")
+        return "\n".join(lines)

@@ -856,6 +856,11 @@ export default defineContentScript({
             });
           }
         }
+        // Show AI reasoning / framing if available
+        const lastToolEl = getEl("qpp-overlay-last-tool");
+        if (lastToolEl && payload.ai_reasoning) {
+          lastToolEl.innerHTML = renderMarkdownToHtml(`### 🧠 AI Planning Reasoning\n${payload.ai_reasoning}`);
+        }
       } else if (payload.type === "rebind_ok") {
         providerMismatchDetected = null;
         currentProvider = payload.provider as ProviderId;

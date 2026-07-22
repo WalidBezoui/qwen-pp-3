@@ -168,17 +168,26 @@ class ServerApp:
                     nonce = sec.token_hex(16)
                     task = msg.get("task") or msg.get("prompt") or "No task"
 
-                    from qpp_daemon.orchestration import generate_initial_plan, PlanExecutor
-                    plan = generate_initial_plan(task, provider_id=provider_id)
+                    from qpp_daemon.orchestration import generate_initial_plan, generate_ai_plan, PlanExecutor
+                    from qpp_daemon.orchestration.machine import SmartPipelineMachine, AI_RESPONSE_SPEC
+                    # Dynamic AI-driven plan generation
+                    ai_raw_text = msg.get("ai_plan_response", "")
+                    plan = generate_ai_plan(task, provider_id=provider_id, ai_raw_text=ai_raw_text)
+                    # Initialize smart pipeline machine for this run
+                    pipeline_machine = SmartPipelineMachine()
+                    pipeline_machine.state.run_id = run_id
+                    pipeline_machine.state.plan = plan
+                    pipeline_machine.state.current_state = "AWAITING_PLAN_APPROVAL"
+                    pipeline_machine.state.current_display_result = "Plan generated. Waiting for user Proceed."
                     executor = PlanExecutor(plan)
-                    # Note: We do not start step 1 until user clicks Proceed!
-                    
+                    # Store pipeline machine and executor in bound run for future step execution
                     self.bound_runs[run_id] = {
                         "provider": provider_id,
                         "bound_tab_id": None,
                         "created_at": time.time(),
                         "nonce": nonce,
                         "executor": executor,
+                        "pipeline_machine": pipeline_machine,
                         "plan": plan,
                         "task": task,
                         "skill_prompt": msg.get("skill_prompt", ""),
@@ -228,6 +237,12 @@ class ServerApp:
                     if bound and bound.get("executor"):
                         executor = bound["executor"]
                         executor.approve_and_start()
+                        # Update smart pipeline machine
+                        pipeline_machine = bound.get("pipeline_machine")
+                        if pipeline_machine:
+                            pipeline_machine.proceed(external_executor=executor)
+                            # Sync state
+                            bound["pipeline_state"] = pipeline_machine.get_current_display()
                         provider_id = bound["provider"]
                         task = bound.get("task", "No task")
                         
@@ -236,6 +251,8 @@ class ServerApp:
                             "run_id": run_id,
                             "provider": provider_id,
                             "plan": executor.plan.to_dict(),
+                            "pipeline_state": pipeline_machine.get_current_display() if pipeline_machine else None,
+                            "message": "Implementation started. Executing step 1.",
                         }))
                         
                         try:
